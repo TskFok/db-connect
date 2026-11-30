@@ -34,6 +34,7 @@ import {
   ClockCircleOutlined,
   FilterOutlined,
   InfoCircleOutlined,
+  ExportOutlined,
 } from "@ant-design/icons";
 import type { InputRef } from "antd";
 import { useShallow } from "zustand/react/shallow";
@@ -128,6 +129,11 @@ export function DatabaseOverview() {
   const favorites = useFavoriteStore((s) => s.favorites);
   const toggleFavorite = useFavoriteStore((s) => s.toggleFavorite);
   const connId = activeConnection?.connId ?? "";
+  const [tableExportTarget, setTableExportTarget] = useState<{
+    connId: string;
+    database: string;
+    table: string;
+  } | null>(null);
   const connectionId = activeConnection
     ? favoriteConnectionKey(activeConnection.config)
     : "";
@@ -562,6 +568,26 @@ export function DatabaseOverview() {
                   />
                 </Tooltip>
               )}
+              {capabilities.sqlFileImportExport && isTable && (
+                <Tooltip title="导出为 SQL">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<ExportOutlined />}
+                    aria-label={`导出表 ${record.name} 为 SQL`}
+                    disabled={!connId}
+                    onClick={() => {
+                      if (selectedDatabase) {
+                        setTableExportTarget({
+                          connId,
+                          database: selectedDatabase,
+                          table: record.name,
+                        });
+                      }
+                    }}
+                  />
+                </Tooltip>
+              )}
               {capabilities.schemaManagement &&
                 isTable &&
                 (writeBlocked ? (
@@ -666,6 +692,8 @@ export function DatabaseOverview() {
       clientReadOnly,
       capabilities.favoriteTables,
       capabilities.schemaManagement,
+      capabilities.sqlFileImportExport,
+      connId,
       connectionId,
       selectedDatabase,
       favoriteTableKeys,
@@ -905,6 +933,13 @@ export function DatabaseOverview() {
                           connId={connId}
                           database={selectedDatabase}
                           disabled={!connId || writeBlocked}
+                          exportTable={
+                            tableExportTarget?.connId === connId &&
+                            tableExportTarget.database === selectedDatabase
+                              ? tableExportTarget.table
+                              : undefined
+                          }
+                          onCloseTableExport={() => setTableExportTarget(null)}
                         />
                       )}
                       {capabilities.databaseManagement && (

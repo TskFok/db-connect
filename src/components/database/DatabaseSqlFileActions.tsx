@@ -30,6 +30,7 @@ import {
 } from "../../utils/sqlIoProgress";
 
 const { Text } = Typography;
+const DEFAULT_EXPORT_OPTIONS = { includeData: false, maxRows: 100_000 };
 
 function createSqlExportId(): string {
   if (globalThis.crypto?.randomUUID) {
@@ -97,18 +98,31 @@ export interface DatabaseSqlFileActionsProps {
   connId: string;
   database: string;
   disabled?: boolean;
+  exportTable?: string;
+  onCloseTableExport?: () => void;
 }
 
 export function DatabaseSqlFileActions({
   connId,
   database,
   disabled = false,
+  exportTable,
+  onCloseTableExport,
 }: DatabaseSqlFileActionsProps) {
   const [exportModalOpen, setExportModalOpen] = useState(false);
-  const [exportIncludeData, setExportIncludeData] = useState(false);
-  const [exportMaxRows, setExportMaxRows] = useState(100_000);
+  const [exportOptions, setExportOptions] = useState({
+    database: DEFAULT_EXPORT_OPTIONS,
+    table: DEFAULT_EXPORT_OPTIONS,
+  });
+  const exportScope = exportTable === undefined ? "database" : "table";
+  const { includeData, maxRows } = exportOptions[exportScope];
+  const exportRowLimitLabel =
+    exportScope === "database" ? "每表最多行数" : "最多导出行数";
   const [importing, setImporting] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [activeExport, setActiveExport] = useState<{ table?: string } | null>(
+    null
+  );
+  const [choosingExportPath, setChoosingExportPath] = useState(false);
   const [exportCanceling, setExportCanceling] = useState(false);
   const exportIdRef = useRef<string | null>(null);
   const activeConnection = useConnectionStore((s) => s.activeConnection);
@@ -293,16 +307,44 @@ export function DatabaseSqlFileActions({
     setExportModalOpen(true);
   }, [connId, disabled]);
 
-  const handleExportConfirm = useCallback(async () => {
-    if (disabled || !connId) return;
-    const defaultPath = `${database}_export.sql`;
-    const outPath = await save({
-      defaultPath,
-      filters: [{ name: "SQL", extensions: ["sql"] }],
-    });
+  const closeExportModal = () => {
+    if (exportTable !== undefined) {
+      setExportOptions((options) => ({
+        ...options,
+        table: DEFAULT_EXPORT_OPTIONS,
+      }));
+      onCloseTableExport?.();
+    } else {
+      setExportModalOpen(false);
+    }
+  };
+
+  const handleExportConfirm = async () => {
+    if (!connId || activeExport || choosingExportPath) return;
+    if (exportTable === undefined && disabled) return;
+
+    const tableFileName = exportTable?.replace(/[<>:"/\\|?*\p{Cc}]/gu, "_");
+    const defaultPath =
+      tableFileName === undefined
+        ? `${database}_export.sql`
+        : `${tableFileName}.sql`;
+    let outPath: string | null;
+    setChoosingExportPath(true);
+    try {
+      outPath = await save({
+        defaultPath,
+        filters: [{ name: "SQL", extensions: ["sql"] }],
+      });
+    } catch (e) {
+      Modal.error({ title: "无法选择保存路径", content: String(e) });
+      return;
+    } finally {
+      setChoosingExportPath(false);
+    }
     if (!outPath || typeof outPath !== "string") return;
 
-    setExportModalOpen(false);
+    closeExportModal();
+    setActiveExport({ table: exportTable });
     cleanupExportListener();
     setExportProgress(null);
     const exportId = isClickHouse ? createSqlExportId() : undefined;
@@ -321,24 +363,30 @@ export function DatabaseSqlFileActions({
       // 无进度时仍可导出
     }
 
-    setExporting(true);
     try {
       const r = await api.exportDatabaseToFile(
         connId,
         database,
         outPath,
-        exportIncludeData,
-        exportMaxRows,
-        exportId
+        includeData,
+        maxRows,
+        exportId,
+        exportTable
       );
       Modal.success({
-        content: `已导出：表 ${r.tables_exported}、视图 ${r.views_exported}、触发器 ${r.triggers_exported}、事件 ${r.events_exported}，INSERT 行数约 ${r.insert_rows}，耗时 ${r.elapsed_ms}ms`,
+        content:
+          exportTable === undefined
+            ? `已导出：表 ${r.tables_exported}、视图 ${r.views_exported}、触发器 ${r.triggers_exported}、事件 ${r.events_exported}，INSERT 行数约 ${r.insert_rows}，耗时 ${r.elapsed_ms}ms`
+            : `已导出表「${exportTable}」${includeData ? `，共 ${r.insert_rows} 行数据` : "的结构"}。`,
       });
     } catch (e) {
       if (String(e).includes("导出已取消")) {
         Modal.warning({
           title: "导出已取消",
-          content: "已停止后续导出；如目标文件已创建，可删除后重新导出。",
+          content:
+            exportTable === undefined
+              ? "已停止后续导出；如目标文件已创建，可删除后重新导出。"
+              : "已停止导出该表。",
         });
         return;
       }
@@ -347,21 +395,13 @@ export function DatabaseSqlFileActions({
         content: String(e),
       });
     } finally {
-      setExporting(false);
+      setActiveExport(null);
       setExportCanceling(false);
       exportIdRef.current = null;
       setExportProgress(null);
       cleanupExportListener();
     }
-  }, [
-    connId,
-    database,
-    disabled,
-    exportIncludeData,
-    exportMaxRows,
-    isClickHouse,
-    cleanupExportListener,
-  ]);
+  };
 
   const handleCancelExport = useCallback(async () => {
     const exportId = exportIdRef.current;
@@ -413,7 +453,7 @@ export function DatabaseSqlFileActions({
             type="default"
             size="small"
             icon={<ExportOutlined />}
-            loading={exporting}
+            loading={activeExport !== null}
             disabled={importBlocked}
             onClick={handleOpenExportModal}
           />
@@ -460,7 +500,7 @@ export function DatabaseSqlFileActions({
 
       <Modal
         title="正在导出 SQL"
-        open={exporting}
+        open={activeExport !== null}
         footer={
           exportIdRef.current
             ? [
@@ -480,7 +520,9 @@ export function DatabaseSqlFileActions({
         destroyOnHidden
       >
         <Text type="secondary" style={{ display: "block", marginBottom: 12 }}>
-          正在导出表 / 视图 / 数据 / 触发器等对象，请勿关闭应用。
+          {activeExport?.table === undefined
+            ? "正在导出表 / 视图 / 数据 / 触发器等对象，请勿关闭应用。"
+            : `正在导出表「${activeExport.table}」，请勿关闭应用。`}
         </Text>
         {exportPct !== undefined ? (
           <>
@@ -503,33 +545,63 @@ export function DatabaseSqlFileActions({
       </Modal>
 
       <Modal
-        title={`导出数据库「${database}」`}
-        open={exportModalOpen}
+        title={
+          exportTable === undefined
+            ? `导出数据库「${database}」`
+            : `导出表「${exportTable}」`
+        }
+        open={exportModalOpen || exportTable !== undefined}
         okText="选择保存路径"
+        confirmLoading={choosingExportPath}
+        cancelButtonProps={{ disabled: choosingExportPath }}
+        closable={!choosingExportPath}
+        keyboard={!choosingExportPath}
+        maskClosable={!choosingExportPath}
         onOk={() => void handleExportConfirm()}
-        onCancel={() => setExportModalOpen(false)}
+        onCancel={closeExportModal}
         destroyOnHidden
       >
         <Space direction="vertical" style={{ width: "100%" }}>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            {buildExportSqlDescription(databaseType)}
+            {exportTable === undefined
+              ? buildExportSqlDescription(databaseType)
+              : "将表结构保存为 SQL 文件，可同时导出数据。"}
           </Text>
           <Checkbox
-            checked={exportIncludeData}
-            onChange={(e) => setExportIncludeData(e.target.checked)}
+            checked={includeData}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              setExportOptions((options) => ({
+                ...options,
+                [exportScope]: {
+                  ...options[exportScope],
+                  includeData: checked,
+                },
+              }));
+            }}
           >
             {isClickHouse
               ? "同时导出表数据（INSERT ... FORMAT Values）"
               : "同时导出表数据（INSERT）"}
           </Checkbox>
           <div>
-            <Text style={{ marginRight: 8 }}>每表最多行数</Text>
+            <Text style={{ marginRight: 8 }}>{exportRowLimitLabel}</Text>
             <InputNumber
+              aria-label={exportRowLimitLabel}
               min={1}
               max={1_000_000}
-              value={exportMaxRows}
-              onChange={(v) => setExportMaxRows(v ?? 100_000)}
-              disabled={!exportIncludeData}
+              precision={0}
+              value={maxRows}
+              onChange={(value) =>
+                setExportOptions((options) => ({
+                  ...options,
+                  [exportScope]: {
+                    ...options[exportScope],
+                    maxRows: value ?? DEFAULT_EXPORT_OPTIONS.maxRows,
+                  },
+                }))
+              }
+              disabled={!includeData}
             />
           </div>
         </Space>

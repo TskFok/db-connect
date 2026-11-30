@@ -1283,7 +1283,7 @@ export async function importSqlFile(
 }
 
 /**
- * 将整库导出为 .sql 文件（CREATE 表/视图；可选导出表数据 INSERT）
+ * 将整库或指定表导出为 .sql 文件，可选导出表数据。
  */
 export async function exportDatabaseToFile(
   connId: string,
@@ -1291,7 +1291,8 @@ export async function exportDatabaseToFile(
   filePath: string,
   includeData: boolean,
   maxRowsPerTable: number,
-  exportId?: string
+  exportId?: string,
+  tableName?: string
 ): Promise<ExportSqlFileResult> {
   return invoke<ExportSqlFileResult>("export_database_to_file", {
     connId,
@@ -1300,6 +1301,7 @@ export async function exportDatabaseToFile(
     includeData,
     maxRowsPerTable,
     exportId,
+    tableName,
   });
 }
 

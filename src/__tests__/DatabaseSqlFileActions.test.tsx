@@ -389,7 +389,8 @@ describe("DatabaseSqlFileActions", () => {
         "/tmp/export.sql",
         false,
         100_000,
-        expect.any(String)
+        expect.any(String),
+        undefined
       );
     });
     const exportId = mockApi.exportDatabaseToFile.mock.calls[0]?.[5];

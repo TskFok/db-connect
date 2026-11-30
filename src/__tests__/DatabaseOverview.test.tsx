@@ -20,11 +20,15 @@ import { useConnectionStore } from "../stores/connectionStore";
 import { useFavoriteStore } from "../stores/favoriteStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { LIST_TABLE_IDS } from "../utils/listTableColumns";
+import { save } from "@tauri-apps/plugin-dialog";
 
 vi.mock("../services/tauriCommands", () => ({
   executeSql: vi.fn(),
   getSessionInfoCached: vi.fn(),
+  exportDatabaseToFile: vi.fn(),
 }));
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
 
 const mockTables: TableInfo[] = [
   {
@@ -311,6 +315,66 @@ describe("DatabaseOverview", () => {
     expect(
       screen.getByRole("button", { name: "导入 SQL 文件" })
     ).toBeDisabled();
+  });
+
+  it("从只读连接的表操作导出所选表，保存取消时不发起导出", async () => {
+    useSqliteConnection(true);
+    useDatabaseStore.setState({
+      tables: {
+        main: [
+          ...mockTables,
+          { ...mockTables[0], name: "users_view", table_type: "VIEW" },
+        ],
+      },
+    });
+    vi.mocked(save)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce("/tmp/users.sql");
+    vi.mocked(api.exportDatabaseToFile).mockResolvedValue({
+      tables_exported: 1,
+      views_exported: 0,
+      triggers_exported: 0,
+      events_exported: 0,
+      insert_rows: 2,
+      elapsed_ms: 10,
+      file_path: "/tmp/users.sql",
+    });
+
+    render(<DatabaseOverview />);
+    expect(
+      screen.queryByRole("button", { name: "导出表 users_view 为 SQL" })
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "导出表 users 为 SQL" })
+    );
+    expect(screen.getByRole("dialog")).toHaveTextContent("导出表「users」");
+    const includeData = screen.getByRole("checkbox", {
+      name: /同时导出表数据/,
+    });
+    expect(includeData).not.toBeChecked();
+    fireEvent.click(includeData);
+    const limit = screen.getByRole("spinbutton", { name: "最多导出行数" });
+    fireEvent.change(limit, { target: { value: "25" } });
+    fireEvent.blur(limit);
+    const saveButton = screen.getByRole("button", { name: "选择保存路径" });
+    await act(async () => fireEvent.click(saveButton));
+    expect(api.exportDatabaseToFile).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledWith({
+      defaultPath: "users.sql",
+      filters: [{ name: "SQL", extensions: ["sql"] }],
+    });
+    fireEvent.click(saveButton);
+    await waitFor(() => {
+      expect(api.exportDatabaseToFile).toHaveBeenCalledWith(
+        "sqlite-1",
+        "main",
+        "/tmp/users.sql",
+        true,
+        25,
+        undefined,
+        "users"
+      );
+    });
   });
 
   it("拖动表头手柄应更新持久化列宽", () => {

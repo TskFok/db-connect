@@ -1066,13 +1066,15 @@ pub struct SqliteExportInsertBatch {
 pub async fn load_export_metadata(
     pool: &Pool,
     schema: &str,
+    table: Option<&str>,
 ) -> Result<SqliteExportMetadata, String> {
     let schema = schema.to_string();
+    let table = table.map(str::to_owned);
     let conn = pool
         .get()
         .await
         .map_err(|e| format!("获取 SQLite 连接失败: {}", e))?;
-    conn.interact(move |conn| load_export_metadata_on_conn(conn, &schema))
+    conn.interact(move |conn| load_export_metadata_on_conn(conn, &schema, table.as_deref()))
         .await
         .map_err(|e| format!("SQLite 导出元数据任务失败: {}", e))?
 }
@@ -1080,13 +1082,15 @@ pub async fn load_export_metadata(
 fn load_export_metadata_on_conn(
     conn: &rusqlite::Connection,
     schema: &str,
+    table: Option<&str>,
 ) -> Result<SqliteExportMetadata, String> {
     validate_sqlite_object_name("数据库名", schema)?;
     let object_sql = format!(
         "SELECT type, name, tbl_name, sql
          FROM {}.sqlite_schema
          WHERE type IN ('table', 'view', 'index', 'trigger')
-           AND name NOT LIKE 'sqlite_%'
+           AND name NOT GLOB 'sqlite_*'
+           AND (?1 IS NULL OR (tbl_name = ?1 AND type IN ('table', 'index')))
          ORDER BY CASE type
            WHEN 'table' THEN 1
            WHEN 'view' THEN 2
@@ -1100,7 +1104,7 @@ fn load_export_metadata_on_conn(
         .prepare(&object_sql)
         .map_err(|e| format!("查询 SQLite 导出对象失败: {}", e))?;
     let rows = stmt
-        .query_map([], |row| {
+        .query_map([table], |row| {
             Ok(SqliteExportObject {
                 object_type: row.get("type")?,
                 name: row.get("name")?,
@@ -1123,7 +1127,8 @@ fn load_export_metadata_on_conn(
          FROM {}.sqlite_schema AS m
          JOIN pragma_table_xinfo(m.name, ?1) AS x
          WHERE m.type = 'table'
-           AND m.name NOT LIKE 'sqlite_%'
+           AND m.name NOT GLOB 'sqlite_*'
+           AND (?2 IS NULL OR m.name = ?2)
            AND x.hidden = 0
          ORDER BY m.name, x.cid",
         sqlite_id(schema)
@@ -1132,7 +1137,7 @@ fn load_export_metadata_on_conn(
         .prepare(&column_sql)
         .map_err(|e| format!("查询 SQLite 导出列失败: {}", e))?;
     let column_rows = column_stmt
-        .query_map([schema], |row| {
+        .query_map(rusqlite::params![schema, table], |row| {
             Ok((
                 row.get::<_, String>("table_name")?,
                 row.get::<_, String>("column_name")?,
@@ -2828,7 +2833,7 @@ mod tests {
     async fn sqlite_export_script_includes_schema_data_and_sqlite_literals() {
         let (pool, path) = test_pool_with_schema().await;
 
-        let metadata = load_export_metadata(&pool, "main")
+        let metadata = load_export_metadata(&pool, "main", None)
             .await
             .expect("load sqlite export metadata");
         assert!(metadata
@@ -2859,6 +2864,58 @@ mod tests {
         ));
         assert!(script.contains("COMMIT;\nPRAGMA foreign_keys=ON;"));
 
+        let _ = fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_single_table_export_restores_only_selected_table_and_index() {
+        let (pool, path) = test_pool_with_schema().await;
+        let conn = pool.get().await.unwrap();
+        conn.interact(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE 'order'' details'(id INTEGER PRIMARY KEY, label TEXT, upper_label TEXT GENERATED ALWAYS AS (upper(label)));
+                 CREATE INDEX details_label ON 'order'' details'(label);
+                 CREATE VIEW details_view AS SELECT * FROM 'order'' details';
+                 INSERT INTO 'order'' details'(id, label) VALUES (1, '小明''s'), (2, '第二行');",
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        drop(conn);
+
+        let metadata = load_export_metadata(&pool, "main", Some("order' details"))
+            .await
+            .unwrap();
+        let (inserts, count) = load_export_insert_batches(&pool, "main", &metadata.tables, 1)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        let script = build_export_script(&metadata, &inserts).unwrap();
+        let target = rusqlite::Connection::open_in_memory().unwrap();
+        target.execute_batch(&script).unwrap();
+        let objects = target
+            .prepare("SELECT name FROM sqlite_schema ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(objects, ["details_label", "order' details"]);
+        let row = target
+            .query_row(
+                "SELECT id, label, upper_label FROM 'order'' details'",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i32>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(row, (1, "小明's".to_string(), "小明'S".to_string()));
         let _ = fs::remove_file(path);
     }
 

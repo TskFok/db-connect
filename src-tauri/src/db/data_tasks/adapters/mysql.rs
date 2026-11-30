@@ -249,7 +249,7 @@ fn server_facts_sql(version: (u16, u16, u16)) -> String {
     };
     format!("SELECT @@version,CAST(@@global.read_only AS CHAR) NOT IN ('0','OFF'),@@innodb_table_locks,@@lower_case_table_names,@@hostname,@@port,@@server_id,DATABASE(),{wsrep}")
 }
-fn is_generated_column(extra: &str) -> bool {
+pub(crate) fn is_generated_column(extra: &str) -> bool {
     // MariaDB 10.0/10.1 使用独立 VIRTUAL/PERSISTENT 标记，后续版本和
     // MySQL 使用 VIRTUAL GENERATED/STORED GENERATED。DEFAULT_GENERATED 仍是普通默认值。
     extra.split_ascii_whitespace().any(|part| {
