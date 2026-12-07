@@ -57,6 +57,16 @@ test("Monaco 拒绝返回含危险原始文本的已移除根节点（GHSA-6688-
   );
 });
 
+test("Monaco 与 Mermaid 在 SAFE_FOR_TEMPLATES 下不因嵌套 form 重组模板表达式（GHSA-hrxw-jjj6-2g2j）", () => {
+  const dirty = "<form>{{<form>7*7}}</form></form>";
+  for (const purifier of [monacoPurify, mermaidPurify]) {
+    const clean = purifier.sanitize(dirty, { SAFE_FOR_TEMPLATES: true });
+    const reparsed = dom.window.document.createElement("div");
+    reparsed.innerHTML = clean;
+    assert.doesNotMatch(reparsed.textContent ?? "", /\{\{.*\}\}/);
+  }
+});
+
 test("Monaco 与 Mermaid 的清洗 hooks 相互隔离", () => {
   assert.notEqual(monacoPurify, mermaidPurify);
   mermaidPurify.addHook("afterSanitizeAttributes", (node) => {

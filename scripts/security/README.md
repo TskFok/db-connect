@@ -2,11 +2,11 @@
 
 ## Monaco 内嵌 DOMPurify
 
-Monaco Editor 0.55.1 的 ESM 入口内嵌 DOMPurify 3.2.7，`npm overrides` 无法更新这份源码。`patch-monaco-dompurify.mjs` 将该文件替换为直接依赖 `dompurify@3.4.17` 的官方 `dist/purify.es.mjs`，只移除失效的 source map 注释，保留许可证。
+Monaco Editor 0.55.1 的 ESM 入口内嵌 DOMPurify 3.2.7，`npm overrides` 无法更新这份源码。`patch-monaco-dompurify.mjs` 将该文件替换为直接依赖 `dompurify@3.5.1` 的官方 `dist/purify.es.mjs`，只移除失效的 source map 注释，保留许可证。
 
 - 原始入口：`monaco-editor/esm/vs/base/browser/dompurify/dompurify.js`。
 - 原始 SHA-256：`9b2835fc7de5bd37faff156e83bf060067577a1f09c6620d9f37d5fa5e5970b1`。
-- 上游来源：[DOMPurify 3.4.17](https://github.com/cure53/DOMPurify/tree/3.4.17)。npm 下载完整性由 `package-lock.json` 记录。
+- 上游来源：[DOMPurify 3.5.1](https://github.com/cure53/DOMPurify/tree/3.5.1)。npm 下载完整性由 `package-lock.json` 记录。
 - 版本与内容不符合已审查的契约时，脚本报错并停止，避免升级时悄悄失效。
 - 整份 ESM 模块独立执行，Monaco 与 Mermaid 保持各自的 DOMPurify 实例，不共享配置或 hooks。
 - `postinstall`、开发、构建和测试命令都会准备补丁；Vite 配置也导入该脚本，因此直接运行 Vite 仍会准备补丁。
@@ -101,3 +101,22 @@ Monaco / Mermaid 的既有 DOMPurify 3.4.17 和 KaTeX 0.18.2 修复保持有效�
 - 未执行完整 Windows / Linux 应用构建；未把原有忽略测试或第三方维护提示计作已通过 / 已修复。
 
 修改保留在当前 master 工作区，未提交、未推送。
+
+## 2026-12-07 复查
+
+### 修复内容
+
+| 依赖 | 原版本 → 修复版本 | 公告与处理 |
+| --- | --- | --- |
+| cross-spawn | 7.0.6 → 7.1.2 | [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)、[GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh)、[GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f)：修复 Windows 下的命令/参数注入。由 `eslint` 开发依赖引入，通过 `overrides` 约束下限为 `^7.1.2`（符合 `^7.0.6` 范围）。 |
+| dompurify | 3.4.17 → 3.5.1 | [GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q)、[GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j)：修复 `SAFE_FOR_TEMPLATES` 模式下嵌套 `<form>` 及孤立闭合标签在重解析时重组模板表达式的绕过。更新直接依赖并同步升级 `patch-monaco-dompurify.mjs` 内嵌补丁，确保 Monaco 与 Mermaid 均使用独立的 3.5.1 实例。 |
+| minimatch | 11.0.8 → 11.0.10 | [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w)：修复共享匹配缓存中原型键绕过缓存权重统计的问题。通过 `overrides` 提升至 `^11.0.10`。 |
+| ws | 8.21.0 → 8.23.1 | [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)：修复无界自动 pong 响应导致的内存耗尽 DoS。由 `jsdom` 开发依赖引入，通过 `overrides` 约束下限为 `^8.23.0`（符合 `^8.18.0` 范围）。 |
+
+### 验证证据
+
+- `npm ci --no-fund` 干净安装成功，Monaco 内嵌 DOMPurify 自动更新为 3.5.1。
+- `npm audit` 返回 `found 0 vulnerabilities`。
+- `npm run test:security`：15 项通过（新增嵌套 `<form>` `SAFE_FOR_TEMPLATES` 与 `minimatch` 原型键缓存回归测试）。
+- `npm test`：175 个测试文件、2490 项通过。
+- `npm run lint`、`npm run build` 通过；生产构建产物 `monacoSetup-*.js` 与 `mermaid.core-*.js` 均确认打包 DOMPurify `3.5.1`。
