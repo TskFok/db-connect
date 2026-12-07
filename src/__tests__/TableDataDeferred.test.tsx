@@ -12,6 +12,7 @@ import {
   createResultCacheController,
 } from "../utils/resultCacheBudget";
 import { TableData } from "../components/table/TableData";
+import { buildPendingChangeKey } from "../components/table/tableDataRowKeys";
 import { resetTableSlotHeightModuleCacheForTests } from "../components/table/tableDataUtils";
 import * as api from "../services/tauriCommands";
 import { useConnectionStore } from "../stores/connectionStore";
@@ -37,6 +38,9 @@ vi.mock("../utils/excelExport", () => ({
 }));
 
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { save } from "@tauri-apps/plugin-dialog";
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
 
 const mockApi = vi.mocked(api);
 const mockedWriteText = vi.mocked(writeText);
@@ -587,6 +591,147 @@ describe("TableData 大字段按需加载", () => {
     expect(copied).not.toContain(previewBody1);
   });
 
+  it("将勾选行的完整值和未提交编辑按所选列保存到 SQL 文件", async () => {
+    vi.mocked(save).mockResolvedValue("/tmp/文章.sql");
+    mockApi.queryFullRows.mockResolvedValue(fullRowsResult([[1, fullBody1]]));
+    useDatabaseStore.setState({
+      tableStructure: [
+        ...structure,
+        { ...structure[2], name: "generated_title", extra: "STORED GENERATED" },
+      ],
+    });
+    useTableDataStore
+      .getState()
+      .setPendingChange(
+        connId,
+        database,
+        table,
+        buildPendingChangeKey({ id: 1 }, "title"),
+        {
+          rowKey: 0,
+          primaryKeys: { id: 1 },
+          colName: "title",
+          oldValue: "标题一",
+          newValue: "小明's 标题",
+        }
+      );
+    const { container } = render(<TableData />);
+    expect(
+      screen.queryByRole("button", { name: "导出选中行为 SQL" })
+    ).toBeNull();
+    await selectRows(container, 1);
+
+    fireEvent.click(screen.getByRole("button", { name: "导出选中行为 SQL" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "导出选中行为 SQL",
+    });
+    expect(
+      within(dialog).queryByRole("checkbox", { name: "generated_title" })
+    ).toBeNull();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /id/ }));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "选择保存路径" })
+    );
+
+    await waitFor(() => {
+      expect(mockApi.writeTextFile).toHaveBeenCalledWith(
+        "/tmp/文章.sql",
+        `INSERT INTO \`articles\` (\`body\`, \`title\`) VALUES ('${fullBody1}', '小明''s 标题');\n`
+      );
+    });
+    expect(save).toHaveBeenCalledWith({
+      defaultPath: "articles_selected.sql",
+      filters: [{ name: "SQL", extensions: ["sql"] }],
+    });
+    expect(mockApi.queryFullRows.mock.calls).toEqual([
+      [connId, database, table, "id", [1], undefined, ["body"]],
+    ]);
+    expect(mockedWriteText).not.toHaveBeenCalled();
+  });
+
+  it("只读连接也能选中行导出，取消保存时不读取完整字段", async () => {
+    vi.mocked(save).mockResolvedValue(null);
+    const connection = useConnectionStore.getState().activeConnection!;
+    useConnectionStore.setState({
+      activeConnection: {
+        ...connection,
+        config: { ...connection.config, read_only: true },
+      },
+    });
+    const { container } = render(<TableData />);
+    await selectRows(container, 1);
+    expect(screen.queryByRole("button", { name: /删除选中的/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "导出选中行为 SQL" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "导出选中行为 SQL",
+    });
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "选择保存路径" })
+      );
+    });
+
+    expect(mockApi.queryFullRows).not.toHaveBeenCalled();
+    expect(mockApi.writeTextFile).not.toHaveBeenCalled();
+  });
+
+  it("等待保存路径时页面发生变化会取消选中行导出", async () => {
+    let choosePath!: (path: string) => void;
+    vi.mocked(save).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          choosePath = resolve;
+        })
+    );
+    const { container } = render(<TableData />);
+    await selectRows(container, 1);
+
+    fireEvent.click(screen.getByRole("button", { name: "导出选中行为 SQL" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "导出选中行为 SQL",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "选择保存路径" })
+    );
+
+    await act(async () => {
+      useTableDataStore.setState({ page: 2, rows: [[3, "另一页", "标题三"]] });
+    });
+    await act(async () => choosePath("/tmp/文章.sql"));
+
+    expect(await screen.findByText(/页面或所选行已变化/)).toBeInTheDocument();
+    expect(mockApi.queryFullRows).not.toHaveBeenCalled();
+    expect(mockApi.writeTextFile).not.toHaveBeenCalled();
+  });
+
+  it("选中行仅有二进制预览时拒绝将占位符保存为 SQL 值", async () => {
+    vi.mocked(save).mockResolvedValue("/tmp/文章.sql");
+    useDatabaseStore.setState({
+      tableStructure: structure.map((column) =>
+        column.name === "body" ? { ...column, column_type: "longblob" } : column
+      ),
+    });
+    mockApi.queryFullRows.mockResolvedValue(
+      fullRowsResult([[1, "[binary 3 bytes]"]])
+    );
+    const { container } = render(<TableData />);
+    await selectRows(container, 1);
+
+    fireEvent.click(screen.getByRole("button", { name: "导出选中行为 SQL" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "导出选中行为 SQL",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "选择保存路径" })
+    );
+
+    expect(
+      await screen.findByText(/字段 body 仅有二进制预览/)
+    ).toBeInTheDocument();
+    expect(mockApi.writeTextFile).not.toHaveBeenCalled();
+  });
+
   it("取消保存不读取完整字段或固定导出数据", async () => {
     vi.mocked(excelExport.exportExcelWithDialog).mockResolvedValueOnce(false);
     const pin = vi.spyOn(resultCacheController, "pin");
@@ -669,8 +814,6 @@ describe("TableData 大字段按需加载", () => {
       newValue: "导出时编辑",
       primaryKeys: { id: 1 },
     };
-    const { buildPendingChangeKey } =
-      await import("../components/table/tableDataRowKeys");
     const changeKey = buildPendingChangeKey({ id: 1 }, "body");
     useTableDataStore
       .getState()

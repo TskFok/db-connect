@@ -182,6 +182,36 @@ describe("sqlUtils", () => {
   });
 
   describe("generateInsertStatements", () => {
+    it("按 PostgreSQL 方言保留已导出的标识列值", () => {
+      expect(
+        generateInsertStatements("users", ["id"], [{ id: 7 }], [], "postgres", {
+          preserveIdentity: true,
+        })
+      ).toBe('INSERT INTO "users" ("id") OVERRIDING SYSTEM VALUE VALUES (7);');
+    });
+
+    it("按 SQL Server 方言在指定 schema 中保留标识列和 Unicode 数据", () => {
+      expect(
+        generateInsertStatements(
+          "users",
+          ["id", "name"],
+          [{ id: 7, name: "中文" }],
+          [],
+          "sqlserver",
+          {
+            schema: "app",
+            preserveIdentity: true,
+          }
+        )
+      ).toBe(
+        [
+          "SET IDENTITY_INSERT [app].[users] ON;",
+          "INSERT INTO [app].[users] ([id], [name]) VALUES (7, N'中文');",
+          "SET IDENTITY_INSERT [app].[users] OFF;",
+        ].join("\n")
+      );
+    });
+
     it("应该生成正确的 INSERT 语句", () => {
       const result = generateInsertStatements(
         "users",

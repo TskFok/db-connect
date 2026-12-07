@@ -8,16 +8,13 @@ export interface TableSqlExample {
   sql: string;
 }
 
-function isAutomaticallyGenerated(
+export function isComputedTableColumn(
   column: ColumnInfo,
   dialect: DatabaseType
 ): boolean {
   // DEFAULT_GENERATED 是 MySQL 的普通默认值标记，不代表不可写的生成列。
-  if (/\b(auto_increment|identity|generated)\b/i.test(column.extra)) {
+  if (/\bgenerated\b/i.test(column.extra)) {
     return true;
-  }
-  if (dialect === "postgres") {
-    return /^\s*nextval\s*\(/i.test(column.default_value ?? "");
   }
   if (dialect === "sqlserver") {
     return (
@@ -29,6 +26,18 @@ function isAutomaticallyGenerated(
     return /^\s*(MATERIALIZED|ALIAS)\b/i.test(column.default_value ?? "");
   }
   return false;
+}
+
+function isAutomaticallyGenerated(
+  column: ColumnInfo,
+  dialect: DatabaseType
+): boolean {
+  return (
+    /\b(auto_increment|identity)\b/i.test(column.extra) ||
+    isComputedTableColumn(column, dialect) ||
+    (dialect === "postgres" &&
+      /^\s*nextval\s*\(/i.test(column.default_value ?? ""))
+  );
 }
 
 export function buildTableSqlExamples({

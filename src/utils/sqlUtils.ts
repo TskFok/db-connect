@@ -214,26 +214,50 @@ export function columnsMissingInsertValues(
  * @param rows 行数据 (object 格式)
  * @param excludeColumns 需要排除的列 (主键列)
  * @param dialect 数据库方言，决定标识符引用与字面量格式
+ * @param exportOptions SQL 文件可指定 schema 并保留标识列值
  */
 export function generateInsertStatements(
   tableName: string,
   allColumns: string[],
   rows: Record<string, unknown>[],
   excludeColumns: string[] = [],
-  dialect: DatabaseType = "mysql"
+  dialect: DatabaseType = "mysql",
+  exportOptions?: { schema?: string; preserveIdentity?: boolean }
 ): string {
   const cols = allColumns.filter((c) => !excludeColumns.includes(c));
-  if (cols.length === 0) return "";
+  if (cols.length === 0 || rows.length === 0) return "";
 
   const colsPart = cols
     .map((c) => escapeIdentifierForDialect(c, dialect))
     .join(", ");
+  const tableIdentifier = escapeIdentifierForDialect(tableName, dialect);
+  const tableRef = exportOptions?.schema
+    ? `${escapeIdentifierForDialect(exportOptions.schema, dialect)}.${tableIdentifier}`
+    : tableIdentifier;
+  const override =
+    exportOptions?.preserveIdentity && dialect === "postgres"
+      ? " OVERRIDING SYSTEM VALUE"
+      : "";
 
+  const useUnicodeLiterals =
+    exportOptions !== undefined && dialect === "sqlserver";
   const statements = rows.map((row) => {
-    const values = cols.map((col) => formatSqlValue(row[col], dialect));
-    return `INSERT INTO ${escapeIdentifierForDialect(tableName, dialect)} (${colsPart}) VALUES (${values.join(", ")});`;
+    const values = cols.map((col) => {
+      const literal = formatSqlValue(row[col], dialect);
+      return useUnicodeLiterals && literal.startsWith("'")
+        ? `N${literal}`
+        : literal;
+    });
+    return `INSERT INTO ${tableRef} (${colsPart})${override} VALUES (${values.join(", ")});`;
   });
 
+  if (exportOptions?.preserveIdentity && dialect === "sqlserver") {
+    return [
+      `SET IDENTITY_INSERT ${tableRef} ON;`,
+      ...statements,
+      `SET IDENTITY_INSERT ${tableRef} OFF;`,
+    ].join("\n");
+  }
   return statements.join("\n");
 }
 

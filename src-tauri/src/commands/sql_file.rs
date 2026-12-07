@@ -3470,20 +3470,8 @@ pub async fn export_database_to_file(
     let path = Path::new(&file_path);
     let temp_file = if options.table.is_some() {
         // 在目标目录内暂存结果，只有导出完整成功后才替换目标文件。
-        match std::fs::symlink_metadata(path) {
-            Ok(metadata) if !metadata.is_file() => {
-                return Err("导出路径必须是普通文件".to_string());
-            }
-            Ok(_) => {}
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(format_fs_err("检查导出路径失败", e)),
-        }
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
         Some(
-            tempfile::NamedTempFile::new_in(parent)
+            crate::util::secure_fs::stage_file_replacement(path)
                 .map_err(|e| format_fs_err("创建导出文件失败", e))?,
         )
     } else {

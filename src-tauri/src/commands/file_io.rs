@@ -1,4 +1,7 @@
+use crate::util::secure_fs::stage_file_replacement;
 use crate::AppState;
+use std::io::Write;
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::http::HeaderMap;
@@ -10,8 +13,19 @@ const BINARY_EXPORT_TTL: Duration = Duration::from_secs(5 * 60);
 
 /// 将文本写入用户通过系统对话框选择的路径
 #[tauri::command]
-pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
-    std::fs::write(path.as_str(), contents.as_bytes()).map_err(|e| format!("写入文件失败: {}", e))
+pub async fn write_text_file(path: String, contents: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let path = Path::new(&path);
+        let mut file =
+            stage_file_replacement(path).map_err(|e| format!("创建临时文件失败: {e}"))?;
+        file.write_all(contents.as_bytes())
+            .map_err(|e| format!("写入文件失败: {e}"))?;
+        file.persist(path)
+            .map_err(|e| format!("保存文件失败: {}", e.error))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("写入文件任务失败: {e}"))?
 }
 
 /// 只保留一个尚未领取的导出路径，领取与取消共用原子移除操作。
@@ -117,7 +131,7 @@ pub fn cancel_binary_export(export_id: String, state: State<'_, AppState>) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::{Arc, Barrier};
     use std::time::{Duration, Instant};
     use tauri::http::{HeaderMap, HeaderValue};
@@ -142,6 +156,28 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn text_export_replaces_existing_file_with_private_utf8_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TestDirectory::new();
+        let path = dir.path("选中行.sql");
+        std::fs::write(&path, "旧内容").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let sql = "INSERT INTO sample VALUES ('中文');\n";
+        write_text_file(path.to_string_lossy().into_owned(), sql.to_string())
+            .await
+            .unwrap();
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), sql);
+        assert_eq!(
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     fn headers(export_id: &str) -> HeaderMap {
