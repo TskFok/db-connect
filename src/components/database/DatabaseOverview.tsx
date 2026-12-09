@@ -106,6 +106,7 @@ export function DatabaseOverview() {
     selectedDatabase,
     tables,
     treeLoading,
+    loadTables,
     selectTable,
     setTableContentActiveTab,
     createTable,
@@ -118,6 +119,7 @@ export function DatabaseOverview() {
       selectedDatabase: s.selectedDatabase,
       tables: s.tables,
       treeLoading: s.treeLoading,
+      loadTables: s.loadTables,
       selectTable: s.selectTable,
       setTableContentActiveTab: s.setTableContentActiveTab,
       createTable: s.createTable,
@@ -338,6 +340,27 @@ export function DatabaseOverview() {
     setInspectedTableName(null);
     setTypeFilter("all");
   }, [connId, selectedDatabase]);
+
+  // 通过关闭最后一个标签页等路径进入数据库概览且表列表尚未缓存时，自动拉取表列表
+  const autoLoadTablesAttemptedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!connId || !selectedDatabase || !capabilities.tableBrowsing) return;
+    if (tables[selectedDatabase] !== undefined) {
+      autoLoadTablesAttemptedRef.current = null;
+      return;
+    }
+    if (useDatabaseStore.getState().treeLoading) return;
+    const attemptKey = `${connId}|${selectedDatabase}`;
+    if (autoLoadTablesAttemptedRef.current === attemptKey) return;
+    autoLoadTablesAttemptedRef.current = attemptKey;
+    void loadTables(connId, selectedDatabase);
+  }, [
+    connId,
+    selectedDatabase,
+    capabilities.tableBrowsing,
+    tables,
+    loadTables,
+  ]);
 
   useEffect(() => {
     return registerTableListSearchFocus(() => {

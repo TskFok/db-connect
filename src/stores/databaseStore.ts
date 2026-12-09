@@ -30,6 +30,7 @@ import {
   invalidateMetadataRequestScope,
   invalidateSqlCompletion,
 } from "../utils/sqlCompletionInvalidation";
+import { isSystemDatabase } from "../utils/systemDatabase";
 
 // 状态形状与纯派生逻辑拆分到 ./databaseStoreState，便于维护并复用；此处重新导出以保持既有导入路径不变
 export { emptyConnState };
@@ -442,6 +443,33 @@ async function mutateSchema(
       ).read(loader, apply);
     },
   };
+}
+
+/** 关闭最后一个标签页时，确定要展示数据表列表的目标数据库。 */
+function resolveOverviewDatabase(
+  state: ConnectionDatabaseState,
+  closedEntry: OpenTabEntry
+): string | null {
+  if (state.viewMode === "overview" && state.selectedDatabase) {
+    return state.selectedDatabase;
+  }
+  if (closedEntry.type === "table") {
+    return closedEntry.database;
+  }
+  if (state.selectedDatabase) {
+    return state.selectedDatabase;
+  }
+  const loadedDatabase = Object.keys(state.tables).find(
+    (db) => state.databases.length === 0 || state.databases.includes(db)
+  );
+  if (loadedDatabase) {
+    return loadedDatabase;
+  }
+  return (
+    state.databases.find((db) => !isSystemDatabase(db)) ??
+    state.databases[0] ??
+    null
+  );
 }
 
 export const useDatabaseStore = create<DatabaseState>((set, get) => ({
@@ -1269,6 +1297,13 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
       };
     }
 
+    const newOpenTables = newOpenTabs
+      .filter(
+        (t): t is { type: "table"; database: string; table: string } =>
+          t.type === "table"
+      )
+      .map((t) => ({ database: t.database, table: t.table }));
+
     const currentIdx = state.activeTabIndex ?? 0;
     let newIdx = currentIdx;
     if (newOpenTabs.length === 0) {
@@ -1279,46 +1314,46 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
       newIdx = Math.min(currentIdx, newOpenTabs.length - 1);
     }
     updated.activeTabIndex = newIdx;
+    updated.openTables = newOpenTables;
+    updated.activeTableTabIndex = newOpenTabs
+      .slice(0, newIdx)
+      .filter((t) => t.type === "table").length;
 
-    const nextEntry = newOpenTabs[newIdx];
-    if (nextEntry?.type === "table") {
-      const key = `${nextEntry.database}|${nextEntry.table}`;
-      updated.selectedDatabase = nextEntry.database;
-      updated.selectedTable = nextEntry.table;
-      updated.tableStructure = updated.tableStructures?.[key] ?? null;
-      updated.selectedTableInfo = updated.tableInfos?.[key] ?? null;
-    } else {
-      updated.selectedDatabase = null;
+    if (newOpenTabs.length === 0) {
+      const overviewDatabase = resolveOverviewDatabase(state, closedEntry);
+      updated.selectedDatabase = overviewDatabase;
       updated.selectedTable = null;
       updated.tableStructure = null;
       updated.selectedTableInfo = null;
+      updated.viewMode = overviewDatabase ? "overview" : "tab";
+    } else if (state.viewMode !== "overview") {
+      const nextEntry = newOpenTabs[newIdx];
+      if (nextEntry?.type === "table") {
+        const key = `${nextEntry.database}|${nextEntry.table}`;
+        updated.selectedDatabase = nextEntry.database;
+        updated.selectedTable = nextEntry.table;
+        updated.tableStructure = updated.tableStructures?.[key] ?? null;
+        updated.selectedTableInfo = updated.tableInfos?.[key] ?? null;
+      } else {
+        updated.selectedDatabase =
+          state.selectedDatabase ??
+          (closedEntry.type === "table" ? closedEntry.database : null);
+        updated.selectedTable = null;
+        updated.tableStructure = null;
+        updated.selectedTableInfo = null;
+      }
     }
 
-    const derived = applyOpenTabDerivedState(updated);
+    applyOpenTabDerivedState(updated);
     const newStates = { ...connectionStates, [connId]: updated };
-    const res: Partial<DatabaseState> = {
-      connectionStates: newStates,
-      openTabs: newOpenTabs,
-      activeTabIndex: newIdx,
-      openTables:
-        derived.openTables ??
-        newOpenTabs
-          .filter((t) => t.type === "table")
-          .map((t) => ({ database: t.database, table: t.table })),
-      activeTableTabIndex: derived.activeTableTabIndex ?? 0,
-      selectedDatabase: updated.selectedDatabase,
-      selectedTable: updated.selectedTable,
-      tableStructure: updated.tableStructure,
-      selectedTableInfo: updated.selectedTableInfo,
-      sqlTabContents: updated.sqlTabContents,
-      sqlTabResults: updated.sqlTabResults,
-      sqlTabExecuteNonce: updated.sqlTabExecuteNonce,
-      sqlTabExecutions: updated.sqlTabExecutions,
-    };
-    if (activeConnId === connId) {
-      Object.assign(res, syncCurrentView(updated));
-    }
-    set(res);
+    set(
+      activeConnId === connId
+        ? {
+            connectionStates: newStates,
+            ...syncCurrentView(updated),
+          }
+        : { connectionStates: newStates }
+    );
   },
 
   renameTable: async (
