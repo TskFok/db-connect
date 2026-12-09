@@ -227,7 +227,7 @@ export function SavedSqlDropdown(props: SavedSqlDropdownProps = {}) {
             }}
           >
             <FolderOpenOutlined
-              style={{ fontSize: 28, color: "#1677ff", marginBottom: 8 }}
+              style={{ fontSize: 28, color: "var(--accent)", marginBottom: 8 }}
             />
             <div style={{ fontSize: 13 }}>请先建立数据库连接</div>
           </div>
@@ -240,7 +240,7 @@ export function SavedSqlDropdown(props: SavedSqlDropdownProps = {}) {
             }}
           >
             <FolderOpenOutlined
-              style={{ fontSize: 28, color: "#1677ff", marginBottom: 8 }}
+              style={{ fontSize: 28, color: "var(--accent)", marginBottom: 8 }}
             />
             <div style={{ fontSize: 13 }}>当前连接下暂无保存的 SQL</div>
             <Text type="secondary" style={{ fontSize: 12, display: "block", marginTop: 8 }}>

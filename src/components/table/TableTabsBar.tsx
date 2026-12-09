@@ -43,13 +43,12 @@ export function TableTabsBar() {
               gap: 6,
             }}
           >
-            <CodeOutlined style={{ color: "#1677ff", fontSize: 12 }} />
-            <span style={{ maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis" }}>
-              {sqlLabel}
-            </span>
+            <CodeOutlined style={{ color: "var(--accent)", fontSize: 12 }} />
+            <span className="workspace-tab-label-mono">{sqlLabel}</span>
             <span
               role="button"
               tabIndex={0}
+              className="workspace-tab-close"
               onClick={(e) => {
                 e.stopPropagation();
                 closeTab(connId, index);
@@ -59,12 +58,6 @@ export function TableTabsBar() {
                   e.preventDefault();
                   closeTab(connId, index);
                 }
-              }}
-              style={{
-                marginLeft: 4,
-                padding: "0 2px",
-                cursor: "pointer",
-                color: "var(--text-secondary)",
               }}
               title="关闭"
             >
@@ -88,16 +81,15 @@ export function TableTabsBar() {
           }}
         >
           {isView ? (
-            <EyeOutlined style={{ color: "#faad14", fontSize: 12 }} />
+            <EyeOutlined style={{ color: "var(--view-icon)", fontSize: 12 }} />
           ) : (
-            <TableOutlined style={{ color: "#52c41a", fontSize: 12 }} />
+            <TableOutlined style={{ color: "var(--table-icon)", fontSize: 12 }} />
           )}
-          <span style={{ maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis" }}>
-            {entry.table}
-          </span>
+          <span className="workspace-tab-label-mono">{entry.table}</span>
           <span
             role="button"
             tabIndex={0}
+            className="workspace-tab-close"
             onClick={(e) => {
               e.stopPropagation();
               closeTab(connId, index);
@@ -110,12 +102,6 @@ export function TableTabsBar() {
                 removeTableFromCache(connId, entry.database, entry.table);
               }
             }}
-            style={{
-              marginLeft: 4,
-              padding: "0 2px",
-              cursor: "pointer",
-              color: "var(--text-secondary)",
-            }}
             title="关闭"
           >
             <CloseOutlined style={{ fontSize: 10 }} />
@@ -126,12 +112,7 @@ export function TableTabsBar() {
   });
 
   return (
-    <div
-      style={{
-        marginBottom: 12,
-        borderBottom: "1px solid var(--border-color)",
-      }}
-    >
+    <div className="workspace-tabs-bar">
       <Tabs
         size="small"
         type="card"

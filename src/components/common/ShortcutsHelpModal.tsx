@@ -18,6 +18,7 @@ interface ShortcutItem {
 }
 
 const shortcuts: ShortcutItem[] = [
+  { keys: [modKey, "K"], description: "打开命令面板（快速搜索对象或执行 SQL）" },
   { keys: [modKey, "N"], description: "新建连接" },
   { keys: [modKey, "R"], description: "刷新数据" },
   { keys: [modKey, "Shift", "R"], description: "刷新分页（重新统计总行数）" },

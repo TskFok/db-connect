@@ -282,14 +282,7 @@ export function TableContent() {
   }
 
   return (
-    <div
-      style={{
-        flex: 1,
-        minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
-      }}
-    >
+    <div className="table-content-shell">
       <Tabs
         key={`${selectedDatabase}|${selectedTable}`}
         activeKey={activeTabKey}
@@ -299,16 +292,7 @@ export function TableContent() {
         items={tabItems}
         tabBarExtraContent={{
           right: (
-            <span
-              title={tableDisplayName}
-              style={{
-                display: "inline-block",
-                maxWidth: "min(40vw, 360px)",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-            >
+            <span title={tableDisplayName} className="table-content-badge">
               {tableDisplayName}
             </span>
           ),

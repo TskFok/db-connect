@@ -1,8 +1,14 @@
 import { DeferredFeature } from "./components/common/DeferredFeatureBoundary";
 import { useShallow } from "zustand/react/shallow";
 import { useEffect, useState } from "react";
-import { DiffOutlined } from "@ant-design/icons";
-import { Button, Layout, message } from "antd";
+import {
+  DiffOutlined,
+  SyncOutlined,
+  SwapOutlined,
+  PlusOutlined,
+  SearchOutlined,
+} from "@ant-design/icons";
+import { Button, message } from "antd";
 import { ConnectionList } from "./components/connection/ConnectionList";
 import { ConnectionForm } from "./components/connection/ConnectionForm";
 import { DatabaseTree } from "./components/database/DatabaseTree";
@@ -13,9 +19,14 @@ import { SqlEditor } from "./components/sql/SqlEditorLazy";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { GlobalLoadingBar } from "./components/common/GlobalLoadingBar";
 import { ProjectIntroTrigger } from "./components/common/ProjectIntroTrigger";
-import { ThemeToggle } from "./components/common/ThemeToggle";
 import { IdleTimeoutSetting } from "./components/common/IdleTimeoutSetting";
 import { WindowLaunchSetting } from "./components/common/WindowLaunchSetting";
+import { CommandPalette } from "./components/common/CommandPalette";
+import { AppTitlebar } from "./components/layout/AppTitlebar";
+import {
+  AppIconRail,
+  type SidebarPanelMode,
+} from "./components/layout/AppIconRail";
 import { useSidebarResize } from "./hooks/useSidebarResize";
 import { useIdleDisconnect } from "./hooks/useIdleDisconnect";
 import { useWindowLaunchState } from "./hooks/useWindowLaunchState";
@@ -50,38 +61,60 @@ const loadDataTaskPanel = () =>
     default: module.DataTaskPanel,
   }));
 
-const { Content, Footer } = Layout;
+const isMac =
+  typeof navigator !== "undefined" && navigator.platform.includes("Mac");
+const modLabel = isMac ? "⌘" : "Ctrl";
+
+function BrandLogoSvg() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <ellipse cx="12" cy="6" rx="7.5" ry="3" />
+      <path d="M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6" />
+      <path d="M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6" />
+    </svg>
+  );
+}
 
 function ConnectedEmptyState({
   connectionName,
   host,
   port,
+  onOpenPalette,
 }: {
   connectionName: string;
   host: string;
   port: number;
+  onOpenPalette: () => void;
 }) {
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        flex: 1,
-        minHeight: 0,
-        color: "var(--text-secondary)",
-      }}
-    >
-      <h2 style={{ color: "var(--text-primary)", marginBottom: 8 }}>
-        已连接到 {connectionName}
-      </h2>
-      <p>
-        {host}:{port}
+    <div className="welcome-empty">
+      <div className="welcome-logo">
+        <BrandLogoSvg />
+      </div>
+      <h2 className="welcome-title">已连接到 {connectionName}</h2>
+      {host && (
+        <div className="welcome-meta-pill">
+          <span className="app-status-dot" />
+          <span>
+            {host}
+            {port ? `:${port}` : ""}
+          </span>
+        </div>
+      )}
+      <p className="welcome-subtitle">
+        点击左侧对象树中的数据库浏览表与视图，或按下快捷键快速搜索对象与执行 SQL
       </p>
-      <p style={{ fontSize: 13, marginTop: 16 }}>
-        点击左侧数据库查看表列表，或选择一张表开始浏览
-      </p>
+      <Button icon={<SearchOutlined />} onClick={onOpenPalette}>
+        快速搜索对象 ({modLabel}K)
+      </Button>
     </div>
   );
 }
@@ -94,6 +127,7 @@ function AppInner() {
     error,
     clearError,
     loadSavedConnections,
+    showNewConnectionForm,
   } = useConnectionStore(
     useShallow((s) => ({
       activeConnection: s.activeConnection,
@@ -102,6 +136,7 @@ function AppInner() {
       error: s.error,
       clearError: s.clearError,
       loadSavedConnections: s.loadSavedConnections,
+      showNewConnectionForm: s.showNewConnectionForm,
     }))
   );
 
@@ -143,6 +178,8 @@ function AppInner() {
     "row_sync"
   );
   const [dataTaskVisible, setDataTaskVisible] = useState(false);
+  const [paletteVisible, setPaletteVisible] = useState(false);
+  const [sidebarMode, setSidebarMode] = useState<SidebarPanelMode>("explorer");
 
   useWindowLaunchState();
 
@@ -151,6 +188,25 @@ function AppInner() {
 
   // 全局快捷键
   const { shortcutsVisible, setShortcutsVisible } = useKeyboardShortcuts();
+
+  // ⌘K / Ctrl+K 打开命令面板
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteVisible((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // 建立连接后自动切回对象浏览器
+  useEffect(() => {
+    if (activeConnection && !showConnectionForm) {
+      setSidebarMode("explorer");
+    }
+  }, [activeConnection, showConnectionForm]);
 
   // 长时间空闲后自动断开连接，减少凭据驻留时间
   useIdleDisconnect((msg) => messageApi.info(msg));
@@ -260,19 +316,44 @@ function AppInner() {
 
   // 是否有任何全局加载状态
   const isGlobalLoading = connectionLoading || treeLoading || structureLoading;
+  const showDatabaseTree =
+    Boolean(activeConnection) &&
+    !showConnectionForm &&
+    sidebarMode === "explorer";
 
   return (
-    <Layout
-      hasSider
-      style={{ height: "100vh" }}
-      onContextMenu={(e) => e.preventDefault()}
-    >
+    <div className="app-shell" onContextMenu={(e) => e.preventDefault()}>
       {contextHolder}
 
       {/* 全局加载条 */}
       <GlobalLoadingBar loading={isGlobalLoading} />
 
-      {/* 快捷键帮助弹窗 */}
+      {/* 顶部标题栏 */}
+      <AppTitlebar
+        onOpenPalette={() => setPaletteVisible(true)}
+        onOpenShortcuts={() => setShortcutsVisible(true)}
+        onShowConnections={() => setSidebarMode("connections")}
+        onShowExplorer={() => setSidebarMode("explorer")}
+      />
+
+      {/* 命令面板 (⌘K) */}
+      <CommandPalette
+        open={paletteVisible}
+        onClose={() => setPaletteVisible(false)}
+        onOpenCompare={() => setCompareVisible(true)}
+        onOpenDataSync={() => {
+          setDataTaskKind("row_sync");
+          setDataTaskVisible(true);
+        }}
+        onOpenDataTransfer={() => {
+          setDataTaskKind("transfer");
+          setDataTaskVisible(true);
+        }}
+        onOpenShortcuts={() => setShortcutsVisible(true)}
+        onSelectExplorer={() => setSidebarMode("explorer")}
+      />
+
+      {/* 懒加载弹窗 */}
       <DeferredFeature
         active={shortcutsVisible}
         loader={loadShortcutsHelp}
@@ -325,56 +406,47 @@ function AppInner() {
         )}
       </DeferredFeature>
 
-      {/* 左侧边栏（可拖拽调整宽度） */}
-      <div
-        ref={siderRef}
-        className="app-resizable-sider"
-        style={{
-          flex: `0 0 ${sidebarWidth}px`,
-          width: sidebarWidth,
-          minWidth: SIDEBAR_WIDTH_MIN,
-          maxWidth: SIDEBAR_WIDTH_MAX,
-          position: "relative",
-          background: "var(--bg-secondary)",
-          borderRight: "1px solid var(--border-color)",
-          overflow: "hidden",
-          display: "flex",
-        }}
-      >
-        <div style={{ flex: 1, overflow: "auto", minWidth: 0 }}>
-          {activeConnection && !showConnectionForm ? (
-            <DatabaseTree />
-          ) : (
-            <ConnectionList />
-          )}
-        </div>
-        <div
-          className="app-sider-resize-handle"
-          onMouseDown={handleResizeStart}
-          title="拖拽调整宽度"
+      {/* 主体区域：左侧暗色图标栏 + 可调宽对象树/连接列表 + 主工作区 */}
+      <div className="app-body">
+        <AppIconRail
+          sidebarMode={sidebarMode}
+          onSelectExplorer={() => setSidebarMode("explorer")}
+          onSelectConnections={() => setSidebarMode("connections")}
+          onOpenCompare={() => setCompareVisible(true)}
+          onOpenDataSync={() => {
+            setDataTaskKind("row_sync");
+            setDataTaskVisible(true);
+          }}
+          onOpenDataTransfer={() => {
+            setDataTaskKind("transfer");
+            setDataTaskVisible(true);
+          }}
+          onOpenShortcuts={() => setShortcutsVisible(true)}
         />
-      </div>
 
-      {/* 主内容区：Content 不再整体滚动，避免与 Tabs/表格内部滚动叠加导致高度与滚动条反复震荡 */}
-      <Layout
-        style={{
-          flex: 1,
-          minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
-        <Content
+        {/* 左侧边栏（可拖拽调整宽度） */}
+        <div
+          ref={siderRef}
+          className="app-resizable-sider"
           style={{
-            padding: "24px",
-            overflow: "hidden",
-            background: "var(--bg-primary)",
-            flex: 1,
-            minHeight: 0,
-            display: "flex",
-            flexDirection: "column",
+            flex: `0 0 ${sidebarWidth}px`,
+            width: sidebarWidth,
+            minWidth: SIDEBAR_WIDTH_MIN,
+            maxWidth: SIDEBAR_WIDTH_MAX,
           }}
         >
+          <div style={{ flex: 1, overflow: "hidden", minWidth: 0 }}>
+            {showDatabaseTree ? <DatabaseTree /> : <ConnectionList />}
+          </div>
+          <div
+            className="app-sider-resize-handle"
+            onMouseDown={handleResizeStart}
+            title="拖拽调整宽度"
+          />
+        </div>
+
+        {/* 主内容工作区 */}
+        <main className="app-workspace">
           {showConnectionForm ? (
             <div className="connection-form-page">
               <ConnectionForm />
@@ -409,14 +481,7 @@ function AppInner() {
                   }
                   if (activeTab?.type === "sql") {
                     return (
-                      <div
-                        style={{
-                          flex: 1,
-                          minHeight: 0,
-                          display: "flex",
-                          flexDirection: "column",
-                        }}
-                      >
+                      <div className="sql-editor-pane">
                         <SqlEditor key={activeTab.id} tabId={activeTab.id} />
                       </div>
                     );
@@ -448,6 +513,7 @@ function AppInner() {
                       connectionName={activeConnection.config.name}
                       host={activeConnection.config.host}
                       port={activeConnection.config.port}
+                      onOpenPalette={() => setPaletteVisible(true)}
                     />
                   );
                 })()}
@@ -468,129 +534,128 @@ function AppInner() {
                 connectionName={activeConnection.config.name}
                 host={activeConnection.config.host}
                 port={activeConnection.config.port}
+                onOpenPalette={() => setPaletteVisible(true)}
               />
             )
           ) : (
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                justifyContent: "center",
-                flex: 1,
-                minHeight: 0,
-                color: "var(--text-secondary)",
-              }}
-            >
-              <h1
-                style={{
-                  fontSize: 36,
-                  fontWeight: 300,
-                  color: "var(--text-primary)",
-                  marginBottom: 16,
-                }}
-              >
-                DB Connect
-              </h1>
-              <p style={{ fontSize: 15 }}>
-                点击左侧 "新建连接" 添加 MySQL 或 PostgreSQL，或选择已保存的连接
+            <div className="welcome-empty">
+              <div className="welcome-logo">
+                <BrandLogoSvg />
+              </div>
+              <h1 className="welcome-title">DB Connect</h1>
+              <p className="welcome-subtitle">
+                选择左侧已保存的连接快速接入，或新建 MySQL、PostgreSQL、SQLite、SQL
+                Server、ClickHouse 连接
               </p>
-              <p
-                style={{
-                  fontSize: 12,
-                  marginTop: 24,
-                  color: "var(--text-muted)",
-                }}
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={showNewConnectionForm}
               >
-                按{" "}
-                <span className="shortcut-key">
-                  {navigator.platform.includes("Mac") ? "Cmd" : "Ctrl"}
-                </span>{" "}
-                + <span className="shortcut-key">/</span> 查看所有快捷键
-              </p>
+                新建连接
+              </Button>
+              <div className="welcome-shortcuts">
+                <span>
+                  <span className="shortcut-key">{modLabel}</span> +{" "}
+                  <span className="shortcut-key">K</span> 命令面板
+                </span>
+                <span>
+                  <span className="shortcut-key">{modLabel}</span> +{" "}
+                  <span className="shortcut-key">N</span> 新建连接
+                </span>
+                <span>
+                  <span className="shortcut-key">{modLabel}</span> +{" "}
+                  <span className="shortcut-key">/</span> 查看全部快捷键
+                </span>
+              </div>
             </div>
           )}
-        </Content>
+        </main>
+      </div>
 
-        {/* 底部状态栏 */}
-        <Footer
-          style={{
-            padding: "6px 16px",
-            background: "var(--bg-secondary)",
-            borderTop: "1px solid var(--border-color)",
-            fontSize: 12,
-            color: "var(--text-secondary)",
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-          }}
-        >
-          <div>
-            {activeConnection ? (
-              <span>
-                <span style={{ color: "var(--status-connected)" }}>●</span>{" "}
-                已连接{" "}
-                <strong style={{ color: "var(--status-connected)" }}>
-                  {activeConnection.config.host}:{activeConnection.config.port}
+      {/* 底部状态栏 */}
+      <footer className="app-statusbar">
+        <div className="app-sb-left">
+          {activeConnection ? (
+            <>
+              <span className="app-sb-conn">
+                <span className="app-status-dot" />
+                <span>已连接</span>
+                <strong>
+                  {activeConnection.config.host
+                    ? `${activeConnection.config.host}:${activeConnection.config.port}`
+                    : activeConnection.config.name}
                 </strong>
                 {activeConnection.config.database && (
-                  <span> / {activeConnection.config.database}</span>
-                )}
-                {selectedDatabase && selectedTable && (
-                  <span style={{ marginLeft: 12 }}>
-                    {selectedDatabase}.{selectedTable}
-                  </span>
-                )}
-                {activeConnection.config.ssh && (
-                  <span style={{ marginLeft: 12 }}>
-                    SSH: {activeConnection.config.ssh.host}
-                  </span>
+                  <span>/ {activeConnection.config.database}</span>
                 )}
               </span>
-            ) : (
-              <span>● 未连接</span>
-            )}
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Button
-              type="text"
-              size="small"
-              icon={<DiffOutlined />}
-              aria-label="数据库对比"
-              onClick={() => setCompareVisible(true)}
-            >
-              数据库对比
-            </Button>
-            <Button
-              type="text"
-              size="small"
-              aria-label="数据同步"
-              onClick={() => {
-                setDataTaskKind("row_sync");
-                setDataTaskVisible(true);
-              }}
-            >
-              数据同步
-            </Button>
-            <Button
-              type="text"
-              size="small"
-              aria-label="数据传输"
-              onClick={() => {
-                setDataTaskKind("transfer");
-                setDataTaskVisible(true);
-              }}
-            >
-              数据传输
-            </Button>
-            <WindowLaunchSetting />
-            <IdleTimeoutSetting />
-            <ProjectIntroTrigger onOpen={() => setIntroVisible(true)} />
-            <ThemeToggle />
-          </div>
-        </Footer>
-      </Layout>
-    </Layout>
+              {selectedDatabase && selectedTable && (
+                <>
+                  <span className="app-sb-div" />
+                  <span className="app-sb-meta">
+                    {selectedDatabase}.{selectedTable}
+                  </span>
+                </>
+              )}
+              {activeConnection.config.ssh && (
+                <>
+                  <span className="app-sb-div" />
+                  <span className="app-sb-meta">
+                    SSH: {activeConnection.config.ssh.host}
+                  </span>
+                </>
+              )}
+            </>
+          ) : (
+            <span className="app-sb-conn">
+              <span className="app-status-dot offline" />
+              <span>未连接</span>
+            </span>
+          )}
+        </div>
+
+        <div className="app-sb-right">
+          <Button
+            type="text"
+            size="small"
+            icon={<DiffOutlined />}
+            aria-label="数据库对比"
+            onClick={() => setCompareVisible(true)}
+          >
+            数据库对比
+          </Button>
+          <Button
+            type="text"
+            size="small"
+            icon={<SyncOutlined />}
+            aria-label="数据同步"
+            onClick={() => {
+              setDataTaskKind("row_sync");
+              setDataTaskVisible(true);
+            }}
+          >
+            数据同步
+          </Button>
+          <Button
+            type="text"
+            size="small"
+            icon={<SwapOutlined />}
+            aria-label="数据传输"
+            onClick={() => {
+              setDataTaskKind("transfer");
+              setDataTaskVisible(true);
+            }}
+          >
+            数据传输
+          </Button>
+          <span className="app-sb-div" />
+          <WindowLaunchSetting />
+          <IdleTimeoutSetting />
+          <ProjectIntroTrigger onOpen={() => setIntroVisible(true)} />
+        </div>
+      </footer>
+    </div>
   );
 }
 

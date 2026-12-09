@@ -23,8 +23,10 @@ import {
   SortDescendingOutlined,
   PlusOutlined,
   CodeOutlined,
+  SearchOutlined,
 } from "@ant-design/icons";
 import type { DataNode, EventDataNode } from "antd/es/tree";
+import { SafeInput } from "../common/SafeInput";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useTableDataStore } from "../../stores/tableDataStore";
@@ -131,6 +133,8 @@ export function DatabaseTree() {
   const [editingDb, setEditingDb] = useState<string | null>(null);
   // 新建数据库弹窗状态
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  // 侧边栏快速筛选关键词
+  const [treeFilter, setTreeFilter] = useState("");
 
   // 连接后自动加载数据库列表（若尚无缓存）；若有默认数据库则自动选中
   useEffect(() => {
@@ -148,19 +152,35 @@ export function DatabaseTree() {
     hasCachedDatabases,
   ]);
 
-  // 构建树数据 (memoize 避免大量表时重复渲染)，应用排序
+  // 构建树数据 (memoize 避免大量表时重复渲染)，应用排序与筛选
   const treeData: DataNode[] = useMemo(() => {
     if (!capabilities.tableBrowsing) return [];
 
+    const q = treeFilter.trim().toLowerCase();
     const sortedDatabases = [...databases].sort((a, b) => {
       const cmp = a.localeCompare(b, undefined, { sensitivity: "base" });
       return databaseSortOrder === "asc" ? cmp : -cmp;
     });
 
-    return sortedDatabases.map((db) => {
+    const nodes: DataNode[] = [];
+    for (const db of sortedDatabases) {
       const dbTables = tables[db];
-      const sortedTables = dbTables
-        ? [...dbTables].sort((a, b) => {
+      const dbMatches = !q || db.toLowerCase().includes(q);
+      const filteredTables = dbTables
+        ? dbTables.filter(
+            (t) =>
+              !q ||
+              dbMatches ||
+              t.name.toLowerCase().includes(q)
+          )
+        : undefined;
+
+      if (q && !dbMatches && (!filteredTables || filteredTables.length === 0)) {
+        continue;
+      }
+
+      const sortedTables = filteredTables
+        ? [...filteredTables].sort((a, b) => {
             const cmp = a.name.localeCompare(b.name, undefined, {
               sensitivity: "base",
             });
@@ -173,10 +193,11 @@ export function DatabaseTree() {
               title: (
                 <Tooltip title={t.comment || "无注释"} placement="topLeft">
                   <Text
+                    className="db-tree-node-label"
                     style={{
                       display: "block",
                       minWidth: 0,
-                      fontSize: 13,
+                      fontSize: 12.5,
                       whiteSpace: "nowrap",
                       overflow: "hidden",
                       textOverflow: "ellipsis",
@@ -190,23 +211,24 @@ export function DatabaseTree() {
               key: `table:${db}:${t.name}`,
               icon:
                 t.table_type === "VIEW" ? (
-                  <EyeOutlined style={{ color: "#faad14" }} />
+                  <EyeOutlined style={{ color: "var(--view-icon)" }} />
                 ) : (
-                  <TableOutlined style={{ color: "#52c41a" }} />
+                  <TableOutlined style={{ color: "var(--table-icon)" }} />
                 ),
               isLeaf: true,
             };
           })
         : undefined;
 
-      return {
+      nodes.push({
         title: (
           <Text
             strong
+            className="db-tree-node-label"
             style={{
               display: "block",
               minWidth: 0,
-              fontSize: 13,
+              fontSize: 12.5,
               whiteSpace: "nowrap",
               overflow: "hidden",
               textOverflow: "ellipsis",
@@ -217,15 +239,17 @@ export function DatabaseTree() {
           </Text>
         ),
         key: `db:${db}`,
-        icon: <DatabaseOutlined style={{ color: "#1677ff" }} />,
+        icon: <DatabaseOutlined style={{ color: "var(--accent)" }} />,
         children,
-      };
-    });
+      });
+    }
+    return nodes;
   }, [
     databases,
     tables,
     databaseSortOrder,
     tableSortOrder,
+    treeFilter,
     capabilities.tableBrowsing,
   ]);
 
@@ -360,15 +384,17 @@ export function DatabaseTree() {
 
   const connectionEntries = Object.entries(activeConnections);
   const hasMultipleConnections = connectionEntries.length > 1;
+  const dbNounLabel =
+    capabilities.databaseObjectNoun === "schema" ? "Schema" : "数据库";
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div className="sidebar-panel db-tree-panel">
       {/* 连接切换器（多连接时显示 Tab） */}
       {hasMultipleConnections && (
         <div
           style={{
             padding: "4px 12px 0",
-            borderBottom: "1px solid var(--border-color)",
+            borderBottom: "1px solid var(--border)",
           }}
         >
           <Tabs
@@ -394,26 +420,14 @@ export function DatabaseTree() {
       )}
 
       {/* 连接信息头部 */}
-      <div
-        style={{
-          padding: "12px 16px",
-          borderBottom: "1px solid var(--border-color)",
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: 4,
-          }}
-        >
+      <div className="sidebar-head">
+        <div className="sidebar-head-row">
           <Title
             level={5}
             style={{
               margin: 0,
               color: "var(--text-primary)",
-              fontSize: 14,
+              fontSize: 13.5,
               flex: 1,
               minWidth: 0,
             }}
@@ -421,7 +435,10 @@ export function DatabaseTree() {
           >
             {activeConnection?.config.name}
           </Title>
-          <Space size={4}>
+          {capabilities.tableBrowsing && (
+            <span className="sidebar-count-badge">{databases.length}</span>
+          )}
+          <Space size={2}>
             <Tooltip
               title={
                 !capabilities.databaseManagement
@@ -522,14 +539,21 @@ export function DatabaseTree() {
             </Tooltip>
           </Space>
         </div>
-        <div
-          style={{
-            display: "flex",
-            gap: 8,
-            marginTop: 8,
-            alignItems: "center",
-          }}
-        >
+
+        {capabilities.tableBrowsing && (
+          <div className="sidebar-search-wrap">
+            <SafeInput
+              size="small"
+              allowClear
+              prefix={<SearchOutlined style={{ color: "var(--text-3)" }} />}
+              placeholder={`筛选${dbNounLabel} / 表`}
+              value={treeFilter}
+              onChange={(e) => setTreeFilter(e.target.value)}
+            />
+          </div>
+        )}
+
+        <div className="sidebar-quick-bar">
           <Tooltip title="新建 SQL 标签页">
             <span style={{ display: "inline-flex" }}>
               <Button
@@ -573,7 +597,7 @@ export function DatabaseTree() {
               />
               <Text type="secondary">当前数据库类型暂不支持对象浏览</Text>
             </div>
-          ) : databases.length > 0 ? (
+          ) : treeData.length > 0 ? (
             <>
               <Tree
                 showIcon
@@ -622,12 +646,34 @@ export function DatabaseTree() {
                 <DatabaseOutlined
                   style={{ fontSize: 32, marginBottom: 12, display: "block" }}
                 />
-                <Text type="secondary">无可用数据库</Text>
+                <Text type="secondary">
+                  {treeFilter.trim() ? "没有匹配的对象" : "无可用数据库"}
+                </Text>
               </div>
             )
           )}
         </Spin>
       </div>
+
+      {/* 底部统计与刷新栏 */}
+      {capabilities.tableBrowsing && (
+        <div className="sidebar-foot">
+          <span>
+            {treeFilter.trim()
+              ? `匹配 ${treeData.length} / ${databases.length}`
+              : `共 ${databases.length} 个${dbNounLabel}`}
+          </span>
+          <button
+            type="button"
+            className="sidebar-foot-btn"
+            disabled={!connId || treeLoading}
+            onClick={() => connId && void refresh(connId)}
+          >
+            <ReloadOutlined style={{ fontSize: 11 }} />
+            <span>刷新</span>
+          </button>
+        </div>
+      )}
 
       {/* 编辑数据库弹窗 */}
       {editingDb && (

@@ -162,9 +162,9 @@ function SortIndicator({
   onClick: (e: ReactMouseEvent<HTMLSpanElement>) => void;
 }) {
   const upColor =
-    active && direction === "ASC" ? "#1677ff" : "var(--text-muted)";
+    active && direction === "ASC" ? "var(--accent)" : "var(--text-muted)";
   const downColor =
-    active && direction === "DESC" ? "#1677ff" : "var(--text-muted)";
+    active && direction === "DESC" ? "var(--accent)" : "var(--text-muted)";
   return (
     <span
       role="button"

@@ -15,7 +15,9 @@ export function ThemeToggle() {
         size="small"
         icon={mode === "dark" ? <SunOutlined /> : <MoonOutlined />}
         onClick={toggleTheme}
-        style={{ color: "var(--text-secondary)" }}
+        aria-label={mode === "dark" ? "切换到浅色模式" : "切换到深色模式"}
+        className="app-icon-btn"
+        style={{ color: "var(--text-2)" }}
       />
     </Tooltip>
   );

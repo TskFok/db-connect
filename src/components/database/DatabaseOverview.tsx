@@ -4,7 +4,6 @@ import { DeferredFeature } from "../common/DeferredFeatureBoundary";
 import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import {
   Typography,
-  Tag,
   Empty,
   Spin,
   Button,
@@ -35,6 +34,11 @@ import {
   FilterOutlined,
   InfoCircleOutlined,
   ExportOutlined,
+  SyncOutlined,
+  SwapOutlined,
+  ReloadOutlined,
+  ProfileOutlined,
+  RightOutlined,
 } from "@ant-design/icons";
 import type { InputRef } from "antd";
 import { useShallow } from "zustand/react/shallow";
@@ -46,6 +50,7 @@ import { getSessionInfoCached } from "../../services/tauriCommands";
 import { CreateTableModal } from "./CreateTableModal";
 import { DatabaseEditModal } from "./DatabaseEditModal";
 import { DatabaseSqlFileActions } from "./DatabaseSqlFileActions";
+import { TableInspectorDrawer } from "./TableInspectorDrawer";
 import { isSystemDatabase } from "../../utils/systemDatabase";
 import { isConnectionGloballyReadOnly } from "../../utils/sqlFileIoUi";
 import { formatTruncateTableError } from "../../utils/truncateTableErrors";
@@ -102,6 +107,7 @@ export function DatabaseOverview() {
     tables,
     treeLoading,
     selectTable,
+    setTableContentActiveTab,
     createTable,
     dropTable,
     truncateTable,
@@ -113,6 +119,7 @@ export function DatabaseOverview() {
       tables: s.tables,
       treeLoading: s.treeLoading,
       selectTable: s.selectTable,
+      setTableContentActiveTab: s.setTableContentActiveTab,
       createTable: s.createTable,
       dropTable: s.dropTable,
       truncateTable: s.truncateTable,
@@ -312,14 +319,25 @@ export function DatabaseOverview() {
     [connId, selectedDatabase, setTableSearch]
   );
   const [largeIndexOnly, setLargeIndexOnly] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<"all" | "TABLE" | "VIEW">("all");
+  const [density, setDensity] = useState<"normal" | "compact">("normal");
+  const [inspectedTableName, setInspectedTableName] = useState<string | null>(
+    null
+  );
   const searchInputRef = useRef<InputRef>(null);
   /** 数据库视图：表列表 | 例程 | 事件 */
   const [dbOverviewTab, setDbOverviewTab] = useState<
     "tables" | "routines" | "events"
   >("tables");
-  const overviewListRemeasureKey = `${dbOverviewTab}|${selectedDatabase ?? ""}`;
+  const overviewListRemeasureKey = `${dbOverviewTab}|${selectedDatabase ?? ""}|${inspectedTableName ? "insp" : ""}`;
   const { containerRef: tableListContainerRef, scrollY: tableListScrollY } =
     useAntTableScrollY({ remeasureKey: overviewListRemeasureKey });
+
+  // 切换数据库时重置快速预览与类型筛选
+  useEffect(() => {
+    setInspectedTableName(null);
+    setTypeFilter("all");
+  }, [connId, selectedDatabase]);
 
   useEffect(() => {
     return registerTableListSearchFocus(() => {
@@ -442,13 +460,33 @@ export function DatabaseOverview() {
           a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
         sortDirections: ["ascend", "descend"],
         render: (name: string, record: TableInfo) => (
-          <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <span
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              minWidth: 0,
+            }}
+          >
             {record.table_type === "VIEW" ? (
-              <EyeOutlined style={{ color: "#faad14" }} />
+              <EyeOutlined
+                style={{ color: "var(--view-icon)", flexShrink: 0 }}
+              />
             ) : (
-              <TableOutlined style={{ color: "#52c41a" }} />
+              <TableOutlined
+                style={{ color: "var(--table-icon)", flexShrink: 0 }}
+              />
             )}
-            <Text strong>{name}</Text>
+            <span
+              className="db-mono-name"
+              style={{
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {name}
+            </span>
           </span>
         ),
       },
@@ -456,13 +494,17 @@ export function DatabaseOverview() {
         title: "类型",
         dataIndex: "table_type",
         render: (type: string) => (
-          <Tag color={type === "VIEW" ? "orange" : "blue"}>{type}</Tag>
+          <span className={`db-type-tag${type === "VIEW" ? " view" : ""}`}>
+            {type}
+          </span>
         ),
       },
       engine: {
         title: "引擎",
         dataIndex: "engine",
-        render: (engine: string | null) => engine ?? "-",
+        render: (engine: string | null) => (
+          <span className="db-mono-muted">{engine ?? "—"}</span>
+        ),
       },
       rows: {
         title: "行数",
@@ -474,8 +516,11 @@ export function DatabaseOverview() {
           return ra - rb;
         },
         sortDirections: ["descend", "ascend"],
-        render: (rows: number | null) =>
-          rows !== null ? rows.toLocaleString() : "-",
+        render: (rows: number | null) => (
+          <span className="db-mono-num">
+            {rows !== null ? rows.toLocaleString() : "—"}
+          </span>
+        ),
       },
       data_length: {
         title: "数据大小",
@@ -487,7 +532,11 @@ export function DatabaseOverview() {
           return sa - sb;
         },
         sortDirections: ["descend", "ascend"],
-        render: (size: number | null) => formatBytes(size),
+        render: (size: number | null) => (
+          <span className="db-mono-num" style={{ color: "var(--text-2)" }}>
+            {formatBytes(size)}
+          </span>
+        ),
       },
       index_length: {
         title: "索引容量",
@@ -499,7 +548,11 @@ export function DatabaseOverview() {
           return sa - sb;
         },
         sortDirections: ["descend", "ascend"],
-        render: (size: number | null) => formatBytes(size),
+        render: (size: number | null) => (
+          <span className="db-mono-num" style={{ color: "var(--text-2)" }}>
+            {formatBytes(size)}
+          </span>
+        ),
       },
       total_size: {
         title: "总占用",
@@ -511,8 +564,11 @@ export function DatabaseOverview() {
         },
         sortDirections: ["descend", "ascend"],
         defaultSortOrder: "descend",
-        render: (_: unknown, record: TableInfo) =>
-          formatBytes(getTableTotalSize(record)),
+        render: (_: unknown, record: TableInfo) => (
+          <span className="db-mono-num">
+            {formatBytes(getTableTotalSize(record))}
+          </span>
+        ),
       },
       comment: {
         title: "注释",
@@ -522,7 +578,7 @@ export function DatabaseOverview() {
           comment ? (
             <Text type="secondary">{comment}</Text>
           ) : (
-            <Text type="secondary">-</Text>
+            <Text type="secondary">—</Text>
           ),
       },
       action: {
@@ -533,8 +589,31 @@ export function DatabaseOverview() {
             favoriteTableKey(connectionId, selectedDatabase ?? "", record.name)
           );
           const isTable = record.table_type !== "VIEW";
+          const isInspected = inspectedTableName === record.name;
           return (
-            <Space size={4} onClick={(e) => e.stopPropagation()}>
+            <Space size={2} onClick={(e) => e.stopPropagation()}>
+              <Tooltip title={isInspected ? "收起详情预览" : "右侧预览详情"}>
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label={`预览表 ${record.name} 详情`}
+                  icon={
+                    <ProfileOutlined
+                      style={{
+                        color: isInspected
+                          ? "var(--accent)"
+                          : "var(--text-3)",
+                        fontSize: 13,
+                      }}
+                    />
+                  }
+                  onClick={() =>
+                    setInspectedTableName((curr) =>
+                      curr === record.name ? null : record.name
+                    )
+                  }
+                />
+              </Tooltip>
               {capabilities.favoriteTables && (
                 <Tooltip title={fav ? "取消收藏" : "收藏"}>
                   <Button
@@ -698,6 +777,7 @@ export function DatabaseOverview() {
       selectedDatabase,
       favoriteTableKeys,
       toggleFavorite,
+      inspectedTableName,
     ]
   );
 
@@ -709,10 +789,39 @@ export function DatabaseOverview() {
     () => summarizeTableStorage(tableList),
     [tableList]
   );
+  const primaryEngine = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const t of tableList) {
+      if (t.engine) {
+        counts.set(t.engine, (counts.get(t.engine) ?? 0) + 1);
+      }
+    }
+    let best: string | null = null;
+    let max = 0;
+    for (const [eng, count] of counts) {
+      if (count > max) {
+        best = eng;
+        max = count;
+      }
+    }
+    return best;
+  }, [tableList]);
+  const inspectedTable = useMemo(
+    () =>
+      inspectedTableName
+        ? (tableList.find((t) => t.name === inspectedTableName) ?? null)
+        : null,
+    [inspectedTableName, tableList]
+  );
   const filteredList = useMemo(() => {
-    const searched = filterTables(tableList, searchKeyword);
-    return largeIndexOnly ? filterLargeIndexTables(searched) : searched;
-  }, [tableList, searchKeyword, largeIndexOnly]);
+    let list = filterTables(tableList, searchKeyword);
+    if (typeFilter === "VIEW") {
+      list = list.filter((t) => t.table_type === "VIEW");
+    } else if (typeFilter === "TABLE") {
+      list = list.filter((t) => t.table_type !== "VIEW");
+    }
+    return largeIndexOnly ? filterLargeIndexTables(list) : list;
+  }, [tableList, searchKeyword, typeFilter, largeIndexOnly]);
 
   const getAutoFitWidth = useMemo(
     () =>
@@ -810,8 +919,11 @@ export function DatabaseOverview() {
     return null;
   }
 
+  const isMacPlatform =
+    typeof navigator !== "undefined" && navigator.platform.includes("Mac");
+
   return (
-    <div style={{ height: "100%", display: "flex", flexDirection: "column" }}>
+    <div className="overview-root">
       {contextHolder}
 
       <Tabs
@@ -825,13 +937,14 @@ export function DatabaseOverview() {
           display: "flex",
           flexDirection: "column",
         }}
-        className="full-height-tabs"
+        className="full-height-tabs overview-tabs"
         items={[
           {
             key: "tables",
             label: (
               <span>
-                <TableOutlined />表
+                <TableOutlined style={{ marginRight: 5 }} />表
+                <span className="overview-tab-count">{tableList.length}</span>
               </span>
             ),
             children: (
@@ -843,139 +956,153 @@ export function DatabaseOverview() {
                   minHeight: 0,
                 }}
               >
-                <div style={{ marginBottom: 16 }}>
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      marginBottom: 4,
-                    }}
-                  >
-                    <Space size={8}>
-                      <DatabaseOutlined
-                        style={{ fontSize: 20, color: "#1677ff" }}
-                      />
-                      <Title
-                        level={4}
-                        style={{ margin: 0, color: "var(--text-primary)" }}
-                      >
+                {/* 对象标题与主操作栏 */}
+                <div className="obj-head">
+                  <div className="obj-title">
+                    <div className="obj-icon">
+                      <DatabaseOutlined />
+                    </div>
+                    <div className="obj-name">
+                      <div className="obj-crumb">
+                        {activeConnection?.config.name && (
+                          <>
+                            <span className="obj-crumb-mono">
+                              {activeConnection.config.name}
+                            </span>
+                            <RightOutlined style={{ fontSize: 9 }} />
+                          </>
+                        )}
+                        <span>
+                          {capabilities.databaseObjectNoun === "schema"
+                            ? "Schema"
+                            : "数据库"}
+                        </span>
+                      </div>
+                      <h1 className="obj-heading" title={selectedDatabase}>
                         {selectedDatabase}
-                      </Title>
-                    </Space>
-                    <Space size={8}>
-                      <Tooltip title="搜索表 (⌘F / Ctrl+F)">
-                        <Button
-                          type="text"
-                          size="small"
-                          icon={<SearchOutlined />}
-                          onClick={() => {
-                            setSearchVisible(true);
-                            setTimeout(
-                              () => searchInputRef.current?.focus(),
-                              50
-                            );
-                          }}
-                        />
-                      </Tooltip>
-                      <Tooltip title="仅显示索引容量偏大或索引超过数据容量的表">
-                        <Button
-                          type={largeIndexOnly ? "primary" : "default"}
-                          size="small"
-                          icon={<FilterOutlined />}
-                          onClick={() => setLargeIndexOnly((v) => !v)}
-                        >
-                          大索引
-                        </Button>
-                      </Tooltip>
+                      </h1>
+                    </div>
+                  </div>
+
+                  <div className="obj-actions">
+                    <Button
+                      size="small"
+                      icon={<SyncOutlined />}
+                      disabled={!activeConnection?.config.id}
+                      onClick={() => {
+                        setDataTaskKind("row_sync");
+                        setDataTaskOpen(true);
+                      }}
+                    >
+                      数据同步
+                    </Button>
+                    <Button
+                      size="small"
+                      icon={<SwapOutlined />}
+                      disabled={!activeConnection?.config.id}
+                      onClick={() => {
+                        setDataTaskKind("transfer");
+                        setDataTaskOpen(true);
+                      }}
+                    >
+                      数据传输
+                    </Button>
+                    {capabilities.sqlFileImportExport && (
+                      <DatabaseSqlFileActions
+                        connId={connId}
+                        database={selectedDatabase}
+                        disabled={!connId || writeBlocked}
+                        exportTable={
+                          tableExportTarget?.connId === connId &&
+                          tableExportTarget.database === selectedDatabase
+                            ? tableExportTarget.table
+                            : undefined
+                        }
+                        onCloseTableExport={() => setTableExportTarget(null)}
+                      />
+                    )}
+                    <Tooltip
+                      title={
+                        databaseType === "postgres"
+                          ? "查看 PostgreSQL 版本、连接 ID、只读状态等"
+                          : databaseType === "sqlite"
+                            ? "查看 SQLite 版本、只读状态、database 等"
+                            : databaseType === "clickhouse"
+                              ? "查看 ClickHouse 版本、主机、当前 database、时区等"
+                              : "查看 @@version、连接 ID、@@read_only 等"
+                      }
+                    >
+                      <Button
+                        type="default"
+                        size="small"
+                        icon={<InfoCircleOutlined />}
+                        aria-label="会话信息"
+                        onClick={() => setSessionDrawerOpen(true)}
+                        disabled={!connId}
+                      />
+                    </Tooltip>
+                    {capabilities.databaseManagement && (
                       <Tooltip
                         title={
-                          databaseType === "postgres"
-                            ? "查看 PostgreSQL 版本、连接 ID、只读状态等"
-                            : databaseType === "sqlite"
-                              ? "查看 SQLite 版本、只读状态、database 等"
-                              : databaseType === "clickhouse"
-                                ? "查看 ClickHouse 版本、主机、当前 database、时区等"
-                                : "查看 @@version、连接 ID、@@read_only 等"
+                          !connId
+                            ? "请先连接"
+                            : writeBlocked
+                              ? clientReadOnly
+                                ? `只读连接无法修改${capabilities.databaseObjectNoun}属性`
+                                : `只读实例下无法修改${capabilities.databaseObjectNoun}属性`
+                              : capabilities.charsetAndCollation
+                                ? `编辑${capabilities.databaseObjectNoun}（名称、字符集）`
+                                : `编辑${capabilities.databaseObjectNoun}（仅名称）`
                         }
                       >
                         <Button
                           type="default"
                           size="small"
-                          icon={<InfoCircleOutlined />}
-                          aria-label="会话信息"
-                          onClick={() => setSessionDrawerOpen(true)}
-                          disabled={!connId}
+                          icon={<EditOutlined />}
+                          disabled={!connId || writeBlocked}
+                          onClick={() => setEditDbModalOpen(true)}
                         />
                       </Tooltip>
-                      <Button
-                        size="small"
-                        disabled={!activeConnection?.config.id}
-                        onClick={() => {
-                          setDataTaskKind("row_sync");
-                          setDataTaskOpen(true);
-                        }}
-                      >
-                        数据同步
-                      </Button>
-                      <Button
-                        size="small"
-                        disabled={!activeConnection?.config.id}
-                        onClick={() => {
-                          setDataTaskKind("transfer");
-                          setDataTaskOpen(true);
-                        }}
-                      >
-                        数据传输
-                      </Button>
-                      {capabilities.sqlFileImportExport && (
-                        <DatabaseSqlFileActions
-                          connId={connId}
-                          database={selectedDatabase}
-                          disabled={!connId || writeBlocked}
-                          exportTable={
-                            tableExportTarget?.connId === connId &&
-                            tableExportTarget.database === selectedDatabase
-                              ? tableExportTarget.table
-                              : undefined
-                          }
-                          onCloseTableExport={() => setTableExportTarget(null)}
-                        />
-                      )}
-                      {capabilities.databaseManagement && (
+                    )}
+                    {capabilities.databaseManagement &&
+                      (writeBlocked ? (
                         <Tooltip
                           title={
-                            !connId
-                              ? "请先连接"
-                              : writeBlocked
-                                ? clientReadOnly
-                                  ? `只读连接无法修改${capabilities.databaseObjectNoun}属性`
-                                  : `只读实例下无法修改${capabilities.databaseObjectNoun}属性`
-                                : capabilities.charsetAndCollation
-                                  ? `编辑${capabilities.databaseObjectNoun}（名称、字符集）`
-                                  : `编辑${capabilities.databaseObjectNoun}（仅名称）`
+                            systemDb
+                              ? `系统${capabilities.databaseObjectNoun}不可删除`
+                              : !connId
+                                ? "请先连接"
+                                : clientReadOnly
+                                  ? `只读连接无法删除${capabilities.databaseObjectNoun}`
+                                  : `只读实例无法删除${capabilities.databaseObjectNoun}`
                           }
                         >
-                          <Button
-                            type="default"
-                            size="small"
-                            icon={<EditOutlined />}
-                            disabled={!connId || writeBlocked}
-                            onClick={() => setEditDbModalOpen(true)}
-                          />
+                          <span>
+                            <Button
+                              type="default"
+                              danger
+                              size="small"
+                              icon={<DeleteOutlined />}
+                              disabled={!connId || systemDb || writeBlocked}
+                            />
+                          </span>
                         </Tooltip>
-                      )}
-                      {capabilities.databaseManagement &&
-                        (writeBlocked ? (
+                      ) : (
+                        <Popconfirm
+                          title={`删除${capabilities.databaseObjectNoun}`}
+                          description={`确定删除${capabilities.databaseObjectNoun}「${selectedDatabase}」吗？将删除其中所有表与数据，且不可恢复。`}
+                          okText="删除"
+                          cancelText="取消"
+                          okButtonProps={{ danger: true }}
+                          onConfirm={() => void handleDropDatabase()}
+                        >
                           <Tooltip
                             title={
                               systemDb
                                 ? `系统${capabilities.databaseObjectNoun}不可删除`
                                 : !connId
                                   ? "请先连接"
-                                  : clientReadOnly
-                                    ? `只读连接无法删除${capabilities.databaseObjectNoun}`
-                                    : `只读实例无法删除${capabilities.databaseObjectNoun}`
+                                  : `删除当前${capabilities.databaseObjectNoun}`
                             }
                           >
                             <span>
@@ -984,79 +1111,78 @@ export function DatabaseOverview() {
                                 danger
                                 size="small"
                                 icon={<DeleteOutlined />}
-                                disabled={!connId || systemDb || writeBlocked}
+                                disabled={!connId || systemDb}
                               />
                             </span>
                           </Tooltip>
-                        ) : (
-                          <Popconfirm
-                            title={`删除${capabilities.databaseObjectNoun}`}
-                            description={`确定删除${capabilities.databaseObjectNoun}「${selectedDatabase}」吗？将删除其中所有表与数据，且不可恢复。`}
-                            okText="删除"
-                            cancelText="取消"
-                            okButtonProps={{ danger: true }}
-                            onConfirm={() => void handleDropDatabase()}
-                          >
-                            <Tooltip
-                              title={
-                                systemDb
-                                  ? `系统${capabilities.databaseObjectNoun}不可删除`
-                                  : !connId
-                                    ? "请先连接"
-                                    : `删除当前${capabilities.databaseObjectNoun}`
-                              }
-                            >
-                              <span>
-                                <Button
-                                  type="default"
-                                  danger
-                                  size="small"
-                                  icon={<DeleteOutlined />}
-                                  disabled={!connId || systemDb}
-                                />
-                              </span>
-                            </Tooltip>
-                          </Popconfirm>
-                        ))}
-                      {capabilities.schemaManagement && (
-                        <Tooltip
-                          title={
-                            writeBlocked
-                              ? clientReadOnly
-                                ? "只读连接无法新建表"
-                                : "只读实例无法新建表"
-                              : undefined
-                          }
+                        </Popconfirm>
+                      ))}
+                    {capabilities.schemaManagement && (
+                      <Tooltip
+                        title={
+                          writeBlocked
+                            ? clientReadOnly
+                              ? "只读连接无法新建表"
+                              : "只读实例无法新建表"
+                            : undefined
+                        }
+                      >
+                        <Button
+                          type="primary"
+                          icon={<PlusOutlined />}
+                          size="small"
+                          disabled={writeBlocked}
+                          onClick={() => setCreateModalOpen(true)}
                         >
-                          <Button
-                            type="primary"
-                            icon={<PlusOutlined />}
-                            size="small"
-                            disabled={writeBlocked}
-                            onClick={() => setCreateModalOpen(true)}
-                          >
-                            新建表
-                          </Button>
-                        </Tooltip>
-                      )}
-                    </Space>
+                          新建表
+                        </Button>
+                      </Tooltip>
+                    )}
                   </div>
+                </div>
 
-                  {searchVisible && (
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        marginBottom: 4,
-                        marginTop: 4,
-                      }}
-                    >
+                {/* 统计指标条 */}
+                <div className="stats-strip">
+                  <div className="stat-pill">
+                    <span className="stat-pill-dot" />
+                    <span>表 / 视图</span>
+                    <b>
+                      {searchKeyword.trim() ||
+                      largeIndexOnly ||
+                      typeFilter !== "all"
+                        ? `${filteredList.length} / ${tableList.length}`
+                        : tableList.length}
+                    </b>
+                  </div>
+                  <div className="stat-pill">
+                    <span>数据合计</span>
+                    <b>{formatBytes(storageSummary.totalDataLength)}</b>
+                  </div>
+                  <div className="stat-pill">
+                    <span>索引合计</span>
+                    <b>{formatBytes(storageSummary.totalIndexLength)}</b>
+                  </div>
+                  <div className="stat-pill">
+                    <span>总占用</span>
+                    <b>{formatBytes(storageSummary.totalSize)}</b>
+                  </div>
+                  {primaryEngine && (
+                    <div className="stat-pill">
+                      <span>引擎</span>
+                      <b>{primaryEngine}</b>
+                    </div>
+                  )}
+                </div>
+
+                {/* 筛选与密度工具栏 */}
+                <div className="overview-toolbar">
+                  {searchVisible ? (
+                    <div className="overview-search-input-wrap">
                       <SafeInput
                         ref={searchInputRef}
                         prefix={
                           <SearchOutlined
-                            style={{ color: "var(--text-secondary)" }}
+                            style={{ color: "var(--text-3)" }}
                           />
                         }
                         placeholder="搜索表名或注释..."
@@ -1070,74 +1196,197 @@ export function DatabaseOverview() {
                         type="text"
                         size="small"
                         icon={<CloseOutlined />}
+                        aria-label="关闭搜索"
                         onClick={handleCloseSearch}
                       />
                     </div>
-                  )}
-
-                  {tableList.length > 0 && (
-                    <Space
-                      size={16}
-                      wrap
-                      style={{ marginTop: 4, marginBottom: 4 }}
+                  ) : (
+                    <button
+                      type="button"
+                      className="overview-search-trigger"
+                      onClick={() => {
+                        setSearchVisible(true);
+                        setTimeout(
+                          () => searchInputRef.current?.focus(),
+                          50
+                        );
+                      }}
                     >
-                      <Text type="secondary">
-                        数据合计: {formatBytes(storageSummary.totalDataLength)}
-                      </Text>
-                      <Text type="secondary">
-                        索引合计: {formatBytes(storageSummary.totalIndexLength)}
-                      </Text>
-                      <Text type="secondary">
-                        总占用: {formatBytes(storageSummary.totalSize)}
-                      </Text>
-                    </Space>
+                      <SearchOutlined style={{ fontSize: 13 }} />
+                      <span>搜索表名...</span>
+                      <span className="app-cmdk-kbd">
+                        {isMacPlatform ? "⌘F" : "Ctrl F"}
+                      </span>
+                    </button>
                   )}
 
-                  <Text type="secondary">
-                    {searchKeyword.trim() || largeIndexOnly
-                      ? `找到 ${filteredList.length} / ${tableList.length} 个表/视图${
-                          largeIndexOnly ? "（大索引筛选）" : ""
-                        }`
-                      : `共 ${tableList.length} 个表/视图，点击表名查看详情`}
-                  </Text>
+                  <div className="overview-chips">
+                    <button
+                      type="button"
+                      className={`filter-chip${typeFilter === "all" ? " on" : ""}`}
+                      onClick={() => setTypeFilter("all")}
+                    >
+                      <span className="filter-chip-k">类型</span>
+                      <span>全部</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`filter-chip${typeFilter === "TABLE" ? " on" : ""}`}
+                      onClick={() => setTypeFilter("TABLE")}
+                    >
+                      <span className="filter-chip-k">类型</span>
+                      <span>表</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`filter-chip${typeFilter === "VIEW" ? " on" : ""}`}
+                      onClick={() => setTypeFilter("VIEW")}
+                    >
+                      <span className="filter-chip-k">类型</span>
+                      <span>视图</span>
+                    </button>
+                    <Tooltip title="仅显示索引容量偏大或索引超过数据容量的表">
+                      <button
+                        type="button"
+                        className={`filter-chip${largeIndexOnly ? " on" : ""}`}
+                        onClick={() => setLargeIndexOnly((v) => !v)}
+                      >
+                        <FilterOutlined style={{ fontSize: 11 }} />
+                        <span>大索引</span>
+                      </button>
+                    </Tooltip>
+                  </div>
+
+                  <div className="overview-toolbar-right">
+                    <div className="density-seg" role="group" aria-label="行高密度">
+                      <Tooltip title="标准行高">
+                        <button
+                          type="button"
+                          className={density === "normal" ? "active" : ""}
+                          aria-label="标准行高"
+                          onClick={() => setDensity("normal")}
+                        >
+                          <svg
+                            width="14"
+                            height="14"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                          >
+                            <path d="M4 6.5h16M4 12h16M4 17.5h16" />
+                          </svg>
+                        </button>
+                      </Tooltip>
+                      <Tooltip title="紧凑行高">
+                        <button
+                          type="button"
+                          className={density === "compact" ? "active" : ""}
+                          aria-label="紧凑行高"
+                          onClick={() => setDensity("compact")}
+                        >
+                          <svg
+                            width="14"
+                            height="14"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                          >
+                            <path d="M4 5h16M4 8.5h16M4 12h16M4 15.5h16M4 19h16" />
+                          </svg>
+                        </button>
+                      </Tooltip>
+                    </div>
+                    <Tooltip title="刷新列表">
+                      <Button
+                        size="small"
+                        icon={<ReloadOutlined />}
+                        aria-label="刷新列表"
+                        loading={treeLoading}
+                        disabled={!connId}
+                        onClick={() => connId && void refresh(connId)}
+                      />
+                    </Tooltip>
+                  </div>
                 </div>
 
-                <div
-                  ref={tableListContainerRef}
-                  style={{ flex: 1, minHeight: 0, overflow: "hidden" }}
-                >
-                  <Spin spinning={treeLoading && tableList.length === 0}>
-                    {tableList.length > 0 ? (
-                      <SortableListTable<TableInfo>
-                        className="database-table-list"
-                        columns={columns}
-                        dataSource={filteredList}
-                        rowKey="name"
-                        size="small"
-                        pagination={false}
-                        virtual
-                        sortableColumnIds={sortableColumnIds}
-                        sensors={tableListDnd.sensors}
-                        onColumnDragEnd={tableListDnd.onDragEnd}
-                        onRow={(record) => ({
-                          onClick: () => handleRowClick(record),
-                          style: { cursor: "pointer" },
-                          title: record.comment || "无注释",
-                        })}
-                        scroll={{
-                          x: tableListScrollX,
-                          y: tableListScrollY ?? 320,
-                        }}
-                      />
-                    ) : (
-                      !treeLoading && (
-                        <Empty
-                          description="该数据库中没有表"
-                          style={{ marginTop: 64 }}
+                {/* 表格主体 + 右侧快速详情检查抽屉 */}
+                <div className="overview-split">
+                  <div
+                    ref={tableListContainerRef}
+                    className={`overview-grid-pane${density === "compact" ? " density-compact" : ""}`}
+                  >
+                    <Spin spinning={treeLoading && tableList.length === 0}>
+                      {tableList.length > 0 ? (
+                        <SortableListTable<TableInfo>
+                          className="database-table-list"
+                          columns={columns}
+                          dataSource={filteredList}
+                          rowKey="name"
+                          size="small"
+                          pagination={false}
+                          virtual
+                          sortableColumnIds={sortableColumnIds}
+                          sensors={tableListDnd.sensors}
+                          onColumnDragEnd={tableListDnd.onDragEnd}
+                          rowClassName={(record) =>
+                            inspectedTableName === record.name
+                              ? "ant-table-row-inspected"
+                              : ""
+                          }
+                          onRow={(record) => ({
+                            onClick: () => handleRowClick(record),
+                            style: { cursor: "pointer" },
+                            title: record.comment || "无注释",
+                          })}
+                          scroll={{
+                            x: tableListScrollX,
+                            y: tableListScrollY ?? 320,
+                          }}
                         />
-                      )
-                    )}
-                  </Spin>
+                      ) : (
+                        !treeLoading && (
+                          <Empty
+                            description="该数据库中没有表"
+                            style={{ marginTop: 64 }}
+                          />
+                        )
+                      )}
+                    </Spin>
+                  </div>
+
+                  {inspectedTable && (
+                    <TableInspectorDrawer
+                      connId={connId}
+                      database={selectedDatabase}
+                      table={inspectedTable}
+                      canExportSql={capabilities.sqlFileImportExport}
+                      canViewIndexes={capabilities.indexManagement}
+                      canViewDdl={
+                        capabilities.schemaManagement &&
+                        databaseType !== "sqlserver"
+                      }
+                      onClose={() => setInspectedTableName(null)}
+                      onOpenData={(tableName) => {
+                        setTableContentActiveTab("data");
+                        void selectTable(connId, selectedDatabase, tableName);
+                      }}
+                      onOpenStructure={(tableName) => {
+                        setTableContentActiveTab("structure");
+                        void selectTable(connId, selectedDatabase, tableName);
+                      }}
+                      onExportSql={(tableName) => {
+                        setTableExportTarget({
+                          connId,
+                          database: selectedDatabase,
+                          table: tableName,
+                        });
+                      }}
+                    />
+                  )}
                 </div>
               </div>
             ),
@@ -1148,7 +1397,7 @@ export function DatabaseOverview() {
                   key: "routines",
                   label: (
                     <span>
-                      <FunctionOutlined />
+                      <FunctionOutlined style={{ marginRight: 5 }} />
                       例程
                     </span>
                   ),
@@ -1160,10 +1409,11 @@ export function DatabaseOverview() {
                         flexDirection: "column",
                         minHeight: 0,
                         overflow: "hidden",
+                        padding: "14px 16px",
                       }}
                     >
-                      <Space style={{ marginBottom: 8, flexShrink: 0 }}>
-                        <DatabaseOutlined />
+                      <Space style={{ marginBottom: 10, flexShrink: 0 }}>
+                        <DatabaseOutlined style={{ color: "var(--accent)" }} />
                         <Title level={5} style={{ margin: 0 }}>
                           {selectedDatabase}
                         </Title>
@@ -1189,7 +1439,7 @@ export function DatabaseOverview() {
                   key: "events",
                   label: (
                     <span>
-                      <ClockCircleOutlined />
+                      <ClockCircleOutlined style={{ marginRight: 5 }} />
                       事件
                     </span>
                   ),
@@ -1201,10 +1451,11 @@ export function DatabaseOverview() {
                         flexDirection: "column",
                         minHeight: 0,
                         overflow: "hidden",
+                        padding: "14px 16px",
                       }}
                     >
-                      <Space style={{ marginBottom: 8, flexShrink: 0 }}>
-                        <DatabaseOutlined />
+                      <Space style={{ marginBottom: 10, flexShrink: 0 }}>
+                        <DatabaseOutlined style={{ color: "var(--accent)" }} />
                         <Title level={5} style={{ margin: 0 }}>
                           {selectedDatabase}
                         </Title>

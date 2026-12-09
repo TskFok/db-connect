@@ -79,7 +79,7 @@ const DATABASE_TYPE_ICON_META: Record<
 > = {
   mysql: {
     label: "MySQL",
-    color: "#1677ff",
+    color: "var(--accent)",
     icon: <DatabaseOutlined aria-hidden />,
   },
   postgres: {
@@ -230,7 +230,7 @@ function SortableConnectionItem({
                   <CloudServerOutlined
                     aria-label={`SSH 隧道：${item.name}`}
                     style={{
-                      color: "#1677ff",
+                      color: "var(--accent)",
                       flexShrink: 0,
                       fontSize: 12,
                     }}
@@ -711,25 +711,19 @@ export function ConnectionList() {
   );
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      <div
-        style={{
-          padding: "16px 16px 8px",
-          borderBottom: "1px solid var(--border-color)",
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 8,
-          }}
-        >
-          <Title level={5} style={{ margin: 0, color: "var(--text-primary)" }}>
-            连接列表
-          </Title>
-          <Space size={8}>
+    <div className="sidebar-panel">
+      <div className="sidebar-head">
+        <div className="sidebar-head-row">
+          <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+            <Title
+              level={5}
+              style={{ margin: 0, color: "var(--text-primary)", fontSize: 13.5 }}
+            >
+              连接列表
+            </Title>
+            <span className="sidebar-count-badge">{savedConnections.length}</span>
+          </div>
+          <Space size={4}>
             <Tooltip title="导入连接">
               <Button
                 aria-label="导入连接"
