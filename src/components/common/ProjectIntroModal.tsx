@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { Modal, Typography } from "antd";
+import { Modal, Space, Tag, Typography } from "antd";
+import { getAppVersion } from "../../appVersion";
 
 const { Title, Paragraph, Text } = Typography;
 
@@ -27,9 +28,18 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
  * 项目功能介绍弹窗（内容与 README 功能特性对齐的精简版）
  */
 export function ProjectIntroModal({ open, onClose }: ProjectIntroModalProps) {
+  const appVersion = getAppVersion();
+
   return (
     <Modal
-      title="功能介绍"
+      title={
+        <Space size={8} align="center">
+          <span>功能介绍</span>
+          <Tag style={{ marginInlineEnd: 0, fontWeight: "normal" }}>
+            v{appVersion}
+          </Tag>
+        </Space>
+      }
       open={open}
       onCancel={onClose}
       footer={null}
